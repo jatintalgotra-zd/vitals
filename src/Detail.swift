@@ -247,3 +247,58 @@ private struct ForceQuitButtonStyle: ButtonStyle {
             .contentShape(Capsule())
     }
 }
+
+// MARK: - Settings: menu bar metrics
+
+/// Which metrics the bar shows. Shared by the toggle rows and the app delegate.
+final class SettingsModel: ObservableObject {
+    @Published var enabled: [Metric] = Metric.enabled
+    @Published var hovered: Metric?
+    /// Called with the metric the user clicked; the delegate applies the change.
+    var toggle: ((Metric) -> Void)?
+}
+
+/// The metric choices, drawn like native menu items. A native item closes the whole menu
+/// when clicked; clicks inside a custom view do not, so several metrics can be changed in
+/// one visit. Checkmark column, accent highlight and greyed-out state match NSMenu.
+struct MetricTogglesView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Metric.allCases, id: \.self) { row($0) }
+        }
+        .padding(.horizontal, 5)
+        .frame(width: 210)
+    }
+
+    private func row(_ m: Metric) -> some View {
+        let on = model.enabled.contains(m)
+        // The last metric cannot be turned off, and no fourth can be turned on.
+        let enabled = on ? model.enabled.count > 1 : model.enabled.count < Metric.maxShown
+        let lit = enabled && model.hovered == m
+        return HStack(spacing: 0) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 12, weight: .semibold))
+                .opacity(on ? 1 : 0)
+                .frame(width: 17, alignment: .leading)
+            Text(m.title)
+            Spacer()
+        }
+        .font(.system(size: 13))
+        .foregroundColor(lit ? .white : enabled ? labelText : Color(nsColor: .tertiaryLabelColor))
+        .padding(.leading, 7)
+        .frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(lit ? Color(nsColor: .controlAccentColor) : .clear))
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { model.hovered = m } else if model.hovered == m { model.hovered = nil }
+        }
+        .onTapGesture { if enabled { model.toggle?(m) } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(m.title)
+        .accessibilityValue(on ? "shown in menu bar" : "hidden")
+        .accessibilityAddTraits(.isButton)
+    }
+}

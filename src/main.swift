@@ -37,6 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var menu: NSMenu?
     private var detailsMenu: NSMenu?
     private var settingsMenu: NSMenu?
+    private let settingsModel = SettingsModel()
+    private lazy var togglesItem: NSMenuItem = {
+        let view = NSHostingView(rootView: MetricTogglesView(model: settingsModel))
+        view.frame.size = view.fittingSize
+        return viewItem(view)
+    }()
     private var summaryView: NSHostingView<SummaryView>?
     private var detailItems: [(item: NSMenuItem, label: String)] = []
     private var appItems: [NSMenuItem] = []
@@ -62,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.target = self
             button.action = #selector(clicked)
         }
+        settingsModel.toggle = { [weak self] m in self?.toggleMetric(m) }
         model.onSortChange = { [weak self] in
             guard let self else { return }
             self.appsFrozen = false
@@ -451,18 +458,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func fillSettings(_ menu: NSMenu) {
         menu.removeAllItems()
-        let shown = Metric.enabled
+        settingsModel.enabled = Metric.enabled
+        settingsModel.hovered = nil
         menu.addItem(sectionHeader("Show in Menu Bar (up to \(Metric.maxShown))"))
-        for m in Metric.allCases {
-            let item = NSMenuItem(title: m.title, action: #selector(toggleMetric(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = m.rawValue
-            let on = shown.contains(m)
-            item.state = on ? .on : .off
-            // The last metric cannot be turned off, and no fourth can be turned on.
-            item.isEnabled = on ? shown.count > 1 : shown.count < Metric.maxShown
-            menu.addItem(item)
-        }
+        // One custom view for all six, so toggling one keeps the menu open.
+        menu.addItem(togglesItem)
         menu.addItem(.separator())
         let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
@@ -477,8 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    @objc private func toggleMetric(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let m = Metric(rawValue: raw) else { return }
+    private func toggleMetric(_ m: Metric) {
         var next = Metric.enabled
         if let i = next.firstIndex(of: m) {
             guard next.count > 1 else { return }
@@ -492,6 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             (Metric.allCases.firstIndex(of: a) ?? 0) < (Metric.allCases.firstIndex(of: b) ?? 0)
         }
         Metric.enabled = next
+        settingsModel.enabled = next
         queue.async { [weak self] in
             guard let self else { return }
             self.metrics = next
