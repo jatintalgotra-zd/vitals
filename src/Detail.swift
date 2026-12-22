@@ -213,10 +213,8 @@ struct ForceQuitCard: View {
                     .foregroundColor(secondaryText)
                 HStack {
                     Spacer()
-                    // The push button of the macOS Force Quit window.
                     Button("Force Quit") { forceQuit(g.id) }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
+                        .buttonStyle(ForceQuitButtonStyle())
                 }
                 .padding(.top, 10)
             }
@@ -231,5 +229,21 @@ struct ForceQuitCard: View {
         let count = g.count == 1 ? "1 process" : "\(g.count) processes"
         let cpu = g.cpu.map { " · \(Int($0.rounded()))% CPU" } ?? ""
         return "\(count) · \(memoryText(g.memory))\(cpu)"
+    }
+}
+
+/// The push button of the macOS Force Quit window: an accent-blue capsule with white text.
+/// Drawn here rather than with .borderedProminent, because AppKit greys out prominent buttons
+/// in an inactive window, and a menu's window is never the active one.
+private struct ForceQuitButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundColor(.white)
+            .padding(.horizontal, 16)
+            .frame(height: 28)
+            .background(Capsule().fill(Color(nsColor: .controlAccentColor)))
+            .brightness(configuration.isPressed ? -0.12 : 0)
+            .contentShape(Capsule())
     }
 }
