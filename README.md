@@ -17,8 +17,9 @@ Any click (left, right or Control) opens one native menu:
   shows the process count, memory and CPU, and a Force Quit button.
 - Open Activity Monitor, Settings ›, Quit Vitals.
 
-Colour appears only when macOS itself reports a problem: orange or red when memory
-pressure is at warning or critical, or when the thermal state is serious or
+The menu bar item is always monochrome, like the system items next to it. Inside the
+menu, colour appears only when macOS itself reports a problem: orange or red when
+memory pressure is at warning or critical, or when the thermal state is serious or
 critical. A fixed °C limit would fire under normal load on Apple Silicon.
 
 ## Design
@@ -27,7 +28,7 @@ The pictures come from the design mockup and show sample data.
 
 <img src="docs/images/menu.png" width="720" alt="The Vitals menu open from the menu bar: status, a 2-minute CPU graph, temperature, memory, More Details, Top Apps with Docker's Force Quit submenu open, and the footer">
 
-The menu bar item. Normal, with memory pressure at warning (only the memory symbol and value turn orange), and on a light menu bar:
+The menu bar item, always monochrome. Normal, with memory pressure at warning (the bar stays the same; the menu shows the warning), and on a light menu bar:
 
 <img src="docs/images/bar.png" width="540" alt="The menu bar item in three states: normal, memory pressure warning, and light menu bar">
 

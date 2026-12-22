@@ -49,8 +49,9 @@ enum Metric: String, CaseIterable {
 
 // MARK: - Alerts
 
-/// One rule for the whole app: no colour when normal, orange or red only when macOS itself
-/// reports a problem. A fixed °C limit would fire under normal load on Apple Silicon.
+/// Used inside the menu only: no colour when normal, orange or red when macOS itself reports
+/// a problem. A fixed °C limit would fire under normal load on Apple Silicon. The menu bar
+/// item is always monochrome, like the system items next to it.
 enum Severity: Int {
     case normal, warning, critical
 
@@ -120,19 +121,17 @@ enum Bar {
         return out
     }()
 
-    /// Rebuilt at most once per distinct string and colour. Re-creating attributed strings
-    /// every tick was once the single largest cost in the app.
+    /// Rebuilt at most once per distinct string. Re-creating attributed strings every tick
+    /// was once the single largest cost in the app.
     private static var valueCache: [String: (text: NSAttributedString, height: CGFloat)] = [:]
 
-    private static func valueText(_ s: String, _ severity: Severity) -> (text: NSAttributedString, height: CGFloat) {
-        let key = "\(severity.rawValue)|\(s)"
-        if let hit = valueCache[key] { return hit }
-        let a = NSAttributedString(string: s, attributes: [
-            .font: valFont, .foregroundColor: severity.color ?? NSColor.labelColor,
-        ])
+    private static func valueText(_ s: String) -> (text: NSAttributedString, height: CGFloat) {
+        if let hit = valueCache[s] { return hit }
+        // labelColor stays dynamic, so it re-resolves for a light or dark menu bar each draw.
+        let a = NSAttributedString(string: s, attributes: [.font: valFont, .foregroundColor: NSColor.labelColor])
         let entry = (a, a.size().height)
         if valueCache.count > 128 { valueCache.removeAll(keepingCapacity: true) }
-        valueCache[key] = entry
+        valueCache[s] = entry
         return entry
     }
 
@@ -144,14 +143,6 @@ enum Bar {
         case .net:   return rateText(s.netDown)
         case .watts: return String(format: "%.1f W", s.watts)
         case .gpu:   return "\(Int(s.gpu.rounded()))%"
-        }
-    }
-
-    private static func severity(_ m: Metric, _ s: Snapshot) -> Severity {
-        switch m {
-        case .temp: return s.heatSeverity
-        case .ram:  return s.memorySeverity
-        default:    return .normal
         }
     }
 
@@ -189,18 +180,17 @@ enum Bar {
 
     private static func draw(_ m: Metric, _ s: Snapshot, history: [Double], at x: CGFloat) {
         let midY = height / 2
-        let sev = severity(m, s)
         var cx = x
         if let img = symbols[m] {
             let r = NSRect(x: cx, y: (midY - img.size.height / 2).rounded(), width: img.size.width, height: img.size.height)
-            drawTinted(img, in: r, color: sev.color ?? .labelColor)
+            drawTinted(img, in: r, color: .labelColor)
             cx += img.size.width + symbolGap
         }
         if m == .cpu {
             drawSparkline(history, rect: NSRect(x: cx, y: midY - graphH / 2, width: graphW, height: graphH))
             return
         }
-        let e = valueText(value(m, s), sev)
+        let e = valueText(value(m, s))
         e.text.draw(at: NSPoint(x: cx, y: midY - e.height / 2))
     }
 

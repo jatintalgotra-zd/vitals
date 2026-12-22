@@ -172,7 +172,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func redrawIfChanged(_ s: Snapshot, _ h: [Double], _ ms: [Metric]) {
         var sig = ms.map(\.rawValue).joined(separator: ",")
         sig += "|\(Int(s.ramPct.rounded()))|\(s.tempText)|\(Int(s.watts * 10))|\(Int(s.gpu))"
-        sig += "|\(s.memLevel)|\(s.thermal.rawValue)"
         if ms.contains(.net) { sig += "|\(rateText(s.netDown))" }
         if ms.contains(.cpu) { sig += "|" + h.map { String(Int($0)) }.joined(separator: ".") }
         guard sig != lastSignature else { return }
