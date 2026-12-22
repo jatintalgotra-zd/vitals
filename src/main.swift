@@ -178,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastSignature = sig
 
         bar.snap = s; bar.history = h; bar.metrics = ms
-        let w = Bar.totalWidth(metrics: ms)
+        let w = Bar.totalWidth(s, metrics: ms)
         if abs(statusItem.length - w) > 0.5 { statusItem.length = w }
         bar.needsDisplay = true
         statusItem.button?.setAccessibilityValue(Bar.spoken(s, metrics: ms))

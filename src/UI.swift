@@ -107,11 +107,14 @@ enum Bar {
         return out
     }()
 
-    /// The widest text each metric can show. Slots are sized for it, so the item never changes
-    /// width and never pushes the menu bar items to its left.
+    /// The width each value slot keeps, so the item does not change width as values move and
+    /// does not push the menu bar items to its left. Sized for the usual two digits, not for
+    /// "100": reserving that third digit left a visible gap after every value. A slot grows
+    /// only while its value is wider, which for temperature, memory and GPU is rare. Network
+    /// and power change width all the time, so they keep room for their widest text.
     private static let valueWidths: [Metric: CGFloat] = {
         let widest: [Metric: [String]] = [
-            .temp: ["100°"], .ram: ["100%"], .gpu: ["100%"],
+            .temp: ["99°"], .ram: ["99%"], .gpu: ["99%"],
             .watts: ["199.9 W"], .net: ["999 KB/s", "99.9 MB/s"],
         ]
         var out: [Metric: CGFloat] = [:]
@@ -123,13 +126,14 @@ enum Bar {
 
     /// Rebuilt at most once per distinct string. Re-creating attributed strings every tick
     /// was once the single largest cost in the app.
-    private static var valueCache: [String: (text: NSAttributedString, height: CGFloat)] = [:]
+    private static var valueCache: [String: (text: NSAttributedString, width: CGFloat, height: CGFloat)] = [:]
 
-    private static func valueText(_ s: String) -> (text: NSAttributedString, height: CGFloat) {
+    private static func valueText(_ s: String) -> (text: NSAttributedString, width: CGFloat, height: CGFloat) {
         if let hit = valueCache[s] { return hit }
         // labelColor stays dynamic, so it re-resolves for a light or dark menu bar each draw.
         let a = NSAttributedString(string: s, attributes: [.font: valFont, .foregroundColor: NSColor.labelColor])
-        let entry = (a, a.size().height)
+        let size = a.size()
+        let entry = (a, ceil(size.width), size.height)
         if valueCache.count > 128 { valueCache.removeAll(keepingCapacity: true) }
         valueCache[s] = entry
         return entry
@@ -146,13 +150,15 @@ enum Bar {
         }
     }
 
-    private static func width(_ m: Metric) -> CGFloat {
+    private static func width(_ m: Metric, _ s: Snapshot) -> CGFloat {
         let symbol = symbols[m]?.size.width ?? 0
-        return symbol + symbolGap + (m == .cpu ? graphW : valueWidths[m] ?? 0)
+        if m == .cpu { return symbol + symbolGap + graphW }
+        let text = valueText(value(m, s)).width
+        return symbol + symbolGap + max(valueWidths[m] ?? 0, text)
     }
 
-    static func totalWidth(metrics: [Metric]) -> CGFloat {
-        let w = metrics.reduce(0) { $0 + width($1) }
+    static func totalWidth(_ s: Snapshot, metrics: [Metric]) -> CGFloat {
+        let w = metrics.reduce(0) { $0 + width($1, s) }
         return w + gap * CGFloat(max(metrics.count - 1, 0)) + 4
     }
 
@@ -174,7 +180,7 @@ enum Bar {
         var x: CGFloat = 2
         for m in metrics {
             draw(m, s, history: history, at: x)
-            x += width(m) + gap
+            x += width(m, s) + gap
         }
     }
 
