@@ -8,179 +8,228 @@ func sysctlString(_ name: String) -> String {
     return String(cString: buf)
 }
 
+/// Memory as Activity Monitor writes it: "584 MB", "9.9 GB".
+func memoryText(_ bytes: UInt64) -> String {
+    let mb = Double(bytes) / 1_048_576
+    return mb < 1024 ? String(format: "%.0f MB", mb) : String(format: "%.1f GB", mb / 1024)
+}
+
+/// "—" until the second scan gives a CPU baseline.
+func cpuText(_ g: ProcGroup) -> String {
+    g.cpu.map { "\(Int($0.rounded()))%" } ?? "—"
+}
+
+// State lives in ObservableObjects rather than @State: @State is a macro in this SDK, and the
+// Command Line Tools ship without the SwiftUI macro plugin, so it does not compile.
+
 final class VitalsModel: ObservableObject {
     @Published var snap = Snapshot()
     @Published var history: [Double] = []
-}
-
-/// Thin horizontal meter used throughout the popover.
-private struct Meter: View {
-    let value: Double            // 0...1
-    var tint: Color = .primary
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.12))
-                Capsule().fill(tint)
-                    .frame(width: max(geo.size.width * min(max(value, 0), 1), value > 0 ? 2 : 0))
-            }
+    @Published var sortByCPU = UserDefaults.standard.bool(forKey: "sortByCPU") {
+        didSet {
+            UserDefaults.standard.set(sortByCPU, forKey: "sortByCPU")
+            onSortChange?()
         }
-        .frame(height: 4)
     }
+    /// The app rows are native menu items, so the delegate re-sorts them when this changes.
+    var onSortChange: (() -> Void)?
 }
 
-private struct Row<Trailing: View>: View {
-    let label: String
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(label).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            trailing.monospacedDigit()
-        }
-        .font(.system(size: 11))
-    }
+/// What one app row's Force Quit submenu shows. Changes when the row is given another app.
+final class RowModel: ObservableObject {
+    @Published var group: ProcGroup?
 }
 
-private func heatTint(_ c: Double) -> Color {
-    switch c {
-    case ..<65: return .green
-    case ..<85: return .orange
-    default:    return .red
-    }
-}
+// Plain label colours, not the hierarchical .secondary style: inside a menu, .secondary turns
+// vibrant and takes on the colour of whatever is behind the glass.
+private let secondaryText = Color(nsColor: .secondaryLabelColor)
+private let labelText = Color(nsColor: .labelColor)
 
-struct DetailView: View {
+private func alertColor(_ s: Severity) -> Color? { s.color.map { Color(nsColor: $0) } }
+
+/// Width of the detail menu's custom rows; the native rows size to match it.
+let menuContentWidth: CGFloat = 300
+/// Left and right inset of custom rows, measured against the native items on screen: their
+/// text starts 16 pt in, and their submenu arrows and shortcuts end about 18 pt from the edge.
+let menuInset: CGFloat = 16
+let menuTrailingInset: CGFloat = 18
+
+// MARK: - Summary at the top: the bar's three values, explained
+
+struct SummaryView: View {
     @ObservedObject var model: VitalsModel
-    let pCount: Int
-    let eCount: Int
-
     private var s: Snapshot { model.snap }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-            Divider()
-            cpuSection
-            Divider()
-            thermalSection
-            Divider()
-            memorySection
-            Divider()
-            storageSection
-            Divider()
-            networkSection
-            if s.battPct > 0 {
-                Divider()
-                batterySection
+        VStack(alignment: .leading, spacing: 0) {
+            header.frame(height: 24)
+            row("cpu", "CPU", value: "\(Int(s.cpu.rounded()))%")
+            TrendGraph(history: model.history)
+                .frame(height: 38)
+                .padding(.top, 4)
+            HStack {
+                Text("Last 2 min")
+                Spacer()
+                Text(trendSummary)
             }
+            .font(.system(size: 11))
+            .monospacedDigit()
+            .foregroundColor(secondaryText)
+            .padding(.top, 3)
+            .padding(.bottom, 6)
+            row("thermometer.medium", s.heatSeverity == .normal ? "Temperature" : "Temperature · Hot",
+                value: s.tempText, severity: s.heatSeverity)
+            row("memorychip", "Memory", note: String(format: "%.1f of %.0f GB", s.ramUsedGB, s.ramTotalGB),
+                value: s.ramText, severity: s.memorySeverity)
         }
-        .padding(14)
-        .frame(width: 268)
+        .padding(.leading, menuInset)
+        .padding(.trailing, menuTrailingInset)
+        .padding(.top, 4)
+        .frame(width: menuContentWidth, alignment: .leading)
     }
 
+    /// The status of the Mac in a few words; the worst problem wins.
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(sysctlString("machdep.cpu.brand_string"))
-                    .font(.system(size: 12, weight: .semibold))
-                Text("\(pCount) performance · \(eCount) efficiency")
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-            }
+        let mem = s.memorySeverity, heat = s.heatSeverity
+        let (text, sev): (String, Severity) =
+            mem == .critical ? ("Memory pressure is critical", .critical)
+            : heat == .critical ? ("Mac is very hot, slowing down", .critical)
+            : mem == .warning ? ("Memory pressure is high", .warning)
+            : heat == .warning ? ("Mac is hot, slowing down", .warning)
+            : ("Normal", .normal)
+        return HStack(spacing: 5) {
+            Text("Vitals").font(.system(size: 13, weight: .bold)).foregroundColor(labelText)
             Spacer()
+            if let c = alertColor(sev) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
+                Text(text).fontWeight(.medium)
+                    .foregroundColor(c)
+            } else {
+                Text(text).foregroundColor(secondaryText)
+            }
         }
+        .foregroundColor(alertColor(sev) ?? labelText)
+        .font(.system(size: 13))
     }
 
-    private var cpuSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Row(label: "CPU") { Text("\(Int(s.cpu.rounded()))%").fontWeight(.medium) }
-            Meter(value: s.cpu / 100)
+    private var trendSummary: String {
+        let h = model.history
+        guard !h.isEmpty else { return "" }
+        let avg = h.reduce(0, +) / Double(h.count)
+        return "Average \(Int(avg.rounded()))% · Peak \(Int((h.max() ?? 0).rounded()))%"
+    }
 
-            Row(label: "Performance") { Text("\(Int(s.pCore.rounded()))%") }
-            Meter(value: s.pCore / 100, tint: .blue)
+    private func row(_ symbol: String, _ label: String, note: String = "", value: String,
+                     severity: Severity = .normal) -> some View {
+        let c = alertColor(severity)
+        return HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .frame(width: 18)
+            Text(label).fontWeight(c == nil ? .regular : .medium)
+            if !note.isEmpty { Text(note).foregroundColor(secondaryText) }
+            Spacer(minLength: 8)
+            Text(value).monospacedDigit().fontWeight(c == nil ? .regular : .medium)
+        }
+        .font(.system(size: 13))
+        .foregroundColor(c ?? labelText)
+        .frame(height: 24)
+    }
+}
 
-            Row(label: "Efficiency") { Text("\(Int(s.eCore.rounded()))%") }
-            Meter(value: s.eCore / 100, tint: .teal)
+/// A larger copy of the bar's CPU graph: the same 2-minute window, on a 0-100 scale.
+private struct TrendGraph: View {
+    let history: [Double]
 
-            // Per-core columns: efficiency cores first, matching Mach's ordering.
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(Array(s.perCore.enumerated()), id: \.offset) { i, v in
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(i < eCount ? Color.teal : Color.blue)
-                        .opacity(0.25 + 0.75 * (v / 100))
-                        .frame(height: 3 + 15 * (v / 100))
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            let step = history.count > 1 ? w / CGFloat(history.count - 1) : 0
+            let points = history.enumerated().map { i, v in
+                CGPoint(x: CGFloat(i) * step, y: h - h * CGFloat(min(max(v, 0), 100) / 100))
+            }
+            ZStack {
+                Path { p in p.move(to: CGPoint(x: 0, y: h / 2)); p.addLine(to: CGPoint(x: w, y: h / 2)) }
+                    .stroke(labelText.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                Path { p in p.move(to: CGPoint(x: 0, y: h - 0.5)); p.addLine(to: CGPoint(x: w, y: h - 0.5)) }
+                    .stroke(labelText.opacity(0.2), lineWidth: 1)
+                if points.count > 1 {
+                    Path { p in
+                        p.move(to: CGPoint(x: 0, y: h))
+                        points.forEach { p.addLine(to: $0) }
+                        p.addLine(to: CGPoint(x: points.last?.x ?? w, y: h))
+                        p.closeSubpath()
+                    }
+                    .fill(labelText.opacity(0.22))
+                    Path { p in p.addLines(points) }
+                        .stroke(labelText.opacity(0.9), lineWidth: 1.3)
                 }
             }
-            .frame(height: 18)
-            .padding(.top, 2)
         }
     }
+}
 
-    private var thermalSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Row(label: "CPU temperature") {
-                Text(s.temp > 0 ? "\(Int(s.temp.rounded()))°C" : "—")
-                    .foregroundStyle(heatTint(s.temp))
-                    .fontWeight(.medium)
+// MARK: - "Top Apps" header with the sort order
+
+struct AppsHeaderView: View {
+    @ObservedObject var model: VitalsModel
+
+    var body: some View {
+        HStack {
+            Text("Top Apps")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(secondaryText)
+            Spacer()
+            Picker("Sort by", selection: $model.sortByCPU) {
+                Text("CPU").tag(true)
+                Text("Memory").tag(false)
             }
-            Row(label: "Power draw") { Text(String(format: "%.1f W", s.watts)) }
-            Row(label: "Fan") { Text(s.fan > 0 ? "\(Int(s.fan)) rpm" : "off") }
-            if s.gpu > 0 { Row(label: "GPU") { Text("\(Int(s.gpu.rounded()))%") } }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
         }
+        .padding(.leading, menuInset)
+        .padding(.trailing, menuTrailingInset)
+        .frame(width: menuContentWidth, height: 30)
     }
+}
 
-    private var memorySection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Row(label: "Memory") {
-                Text(String(format: "%.1f / %.0f GB", s.ramUsedGB, s.ramTotalGB)).fontWeight(.medium)
-            }
-            Meter(value: s.ramPct / 100, tint: s.ramPct > 85 ? .orange : .primary)
-            Row(label: "Pressure") { Text(s.pressure) }
-            Row(label: "Swap") { Text(String(format: "%.2f GB", s.swapGB)) }
-        }
-    }
+// MARK: - One app's submenu: what it is, and Force Quit
 
-    private var storageSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Row(label: "Disk") {
-                Text(String(format: "%.0f GB free", s.diskFreeGB)).fontWeight(.medium)
-            }
-            Meter(value: s.diskPct / 100)
-        }
-    }
+struct ForceQuitCard: View {
+    @ObservedObject var row: RowModel
+    let forceQuit: (ProcID) -> Void
 
-    private var networkSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Row(label: "Network down") { Text(rateText(s.netDown)).fontWeight(.medium) }
-            Row(label: "Network up") { Text(rateText(s.netUp)) }
-        }
-    }
-
-    private func rateText(_ bytesPerSecond: Double) -> String {
-        let kb = bytesPerSecond / 1024
-        if kb < 1 { return "0 KB/s" }
-        if kb < 1024 { return String(format: "%.0f KB/s", kb) }
-        return String(format: "%.2f MB/s", kb / 1024)
-    }
-
-    private var batterySection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Row(label: s.charging ? "Battery (charging)" : "Battery") {
-                Text("\(Int(s.battPct.rounded()))%").fontWeight(.medium)
-            }
-            Meter(value: s.battPct / 100, tint: s.battPct < 20 && !s.charging ? .red : .green)
-            Row(label: "Health") { Text(s.battHealth > 0 ? "\(Int(s.battHealth.rounded()))%" : "—") }
-            Row(label: "Cycles") { Text("\(s.battCycles)") }
-            if s.timeLeft > 0 {
-                Row(label: s.charging ? "Until full" : "Remaining") {
-                    Text("\(s.timeLeft / 60)h \(s.timeLeft % 60)m")
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let g = row.group {
+                (Text(g.name).fontWeight(.semibold)
+                    + Text(g.detail.isEmpty ? "" : " " + g.detail).foregroundColor(secondaryText))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(facts(g))
+                    .font(.system(size: 12))
+                    .foregroundColor(secondaryText)
+                HStack {
+                    Spacer()
+                    // The push button of the macOS Force Quit window.
+                    Button("Force Quit") { forceQuit(g.id) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
                 }
-            }
-            if s.battTemp > 0 {
-                Row(label: "Battery temp") { Text("\(Int(s.battTemp.rounded()))°C") }
+                .padding(.top, 10)
             }
         }
+        .font(.system(size: 13))
+        .padding(.horizontal, menuInset)
+        .padding(.vertical, 8)
+        .frame(width: 250, alignment: .leading)
+    }
+
+    private func facts(_ g: ProcGroup) -> String {
+        let count = g.count == 1 ? "1 process" : "\(g.count) processes"
+        let cpu = g.cpu.map { " · \(Int($0.rounded()))% CPU" } ?? ""
+        return "\(count) · \(memoryText(g.memory))\(cpu)"
     }
 }

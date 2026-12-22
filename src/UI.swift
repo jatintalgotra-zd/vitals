@@ -1,57 +1,45 @@
 import AppKit
-import SwiftUI
 
 // MARK: - Which metrics appear in the menu bar
 
+/// Only what changes moment to moment. Battery is left to the system's own item, and disk
+/// and fan, which barely change, live in the detail menu's More Details.
 enum Metric: String, CaseIterable {
-    case cpu, temp, ram, ssd, net, watts, gpu, batt, fan
+    case cpu, temp, ram, net, watts, gpu
 
+    /// One name per metric, used in the bar's spoken label, the menu and the settings.
     var title: String {
         switch self {
-        case .cpu:   return "CPU graph"
+        case .cpu:   return "CPU"
+        case .temp:  return "Temperature"
         case .ram:   return "Memory"
-        case .ssd:   return "Disk"
         case .net:   return "Network"
-        case .temp:  return "CPU temperature"
-        case .watts: return "Power draw"
+        case .watts: return "Power"
         case .gpu:   return "GPU"
-        case .batt:  return "Battery"
-        case .fan:   return "Fan"
         }
     }
 
-    /// Three-letter stacked caption, matching the menu bar convention.
-    var caption: String {
+    /// The SF Symbol that labels the metric in the bar, in place of a text caption.
+    var symbol: String {
         switch self {
-        case .cpu, .temp: return "CPU"
-        case .ram:   return "RAM"
-        case .ssd:   return "SSD"
-        case .net:   return "NET"
-        case .watts: return "PWR"
-        case .gpu:   return "GPU"
-        case .batt:  return "BAT"
-        case .fan:   return "FAN"
+        case .cpu:   return "cpu"
+        case .temp:  return "thermometer.medium"
+        case .ram:   return "memorychip"
+        case .net:   return "arrow.down"
+        case .watts: return "bolt.fill"
+        case .gpu:   return "display"
         }
     }
 
-    /// Roughly what one sample costs. Shown in the menu so the cost of enabling is visible.
-    var costNote: String {
-        switch self {
-        case .cpu, .ram, .net: return "free"
-        case .temp, .watts, .fan: return "~350µs / 3s"
-        case .ssd, .gpu, .batt:   return "30s tier"
-        }
-    }
+    /// More than three crowds the menu bar, and macOS hides status items that do not fit.
+    static let maxShown = 3
 
     static var enabled: [Metric] {
         get {
-            guard let raw = UserDefaults.standard.array(forKey: "metrics") as? [String] else {
-                // Only what changes moment to moment and is worth a permanent glance.
-            // Disk and network live in the popover: capacity barely moves, and a
-            // throughput readout is noise unless you are actively watching a transfer.
-            return [.cpu, .temp, .ram]
-            }
-            return raw.compactMap(Metric.init(rawValue:))
+            // compactMap drops metrics that no longer exist (an older build offered more).
+            let raw = UserDefaults.standard.array(forKey: "metrics") as? [String] ?? []
+            let list = Array(raw.compactMap(Metric.init(rawValue:)).prefix(maxShown))
+            return list.isEmpty ? [.cpu, .temp, .ram] : list
         }
         set {
             UserDefaults.standard.set(newValue.map(\.rawValue), forKey: "metrics")
@@ -59,178 +47,174 @@ enum Metric: String, CaseIterable {
     }
 }
 
+// MARK: - Alerts
+
+/// One rule for the whole app: no colour when normal, orange or red only when macOS itself
+/// reports a problem. A fixed °C limit would fire under normal load on Apple Silicon.
+enum Severity: Int {
+    case normal, warning, critical
+
+    var color: NSColor? {
+        switch self {
+        case .normal:   return nil
+        case .warning:  return .systemOrange
+        case .critical: return .systemRed
+        }
+    }
+}
+
+extension Snapshot {
+    var memorySeverity: Severity { memLevel == 4 ? .critical : memLevel == 2 ? .warning : .normal }
+    var heatSeverity: Severity {
+        switch thermal {
+        case .critical: return .critical
+        case .serious:  return .warning
+        default:        return .normal
+        }
+    }
+
+    /// The same compact forms the bar and the detail menu both use.
+    var tempText: String { temp > 0 ? "\(Int(temp.rounded()))°" : "—" }
+    var ramText: String { "\(Int(ramPct.rounded()))%" }
+}
+
+/// "845 KB/s", "12.3 MB/s": decimal units, as Activity Monitor shows network rates.
+func rateText(_ bytesPerSecond: Double) -> String {
+    let kb = bytesPerSecond / 1000
+    if kb < 1000 { return "\(Int(kb.rounded())) KB/s" }
+    let mb = kb / 1000
+    return mb < 100 ? String(format: "%.1f MB/s", mb) : "\(Int(mb.rounded())) MB/s"
+}
+
 // MARK: - Menu bar rendering
-//
-// Drawn into a template NSImage rather than a custom NSView: the button handles
-// hit-testing for us, and template images adapt to light/dark menu bars for free.
 
 enum Bar {
     static let height: CGFloat = 22
-    static let gaugeH: CGFloat = 13
-    static let capFont = NSFont.systemFont(ofSize: 5.5, weight: .semibold)
-    // Monospaced digits stop the bar from jittering as values change width.
-    static let valFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    static let graphW: CGFloat = 34, graphH: CGFloat = 13
+    // Monospaced digits stop the text from jittering as values change.
+    static let valFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
+    private static let symbolGap: CGFloat = 3
+    static let gap: CGFloat = 10
 
-    private static let capWidth: CGFloat = 7
-    private static let capLineH: CGFloat = 5.2
-    private static let capAlpha: CGFloat = 0.72
-    static let netFont = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular)
-    private static var netCache: [String: (text: NSAttributedString, width: CGFloat, height: CGFloat)] = [:]
-
-    private static func netText(_ s: String) -> (text: NSAttributedString, width: CGFloat, height: CGFloat) {
-        if let hit = netCache[s] { return hit }
-        let a = NSAttributedString(string: s, attributes: [.font: netFont, .foregroundColor: NSColor.labelColor])
-        let size = a.size()
-        let entry = (a, ceil(size.width), size.height)
-        if netCache.count > 256 { netCache.removeAll(keepingCapacity: true) }
-        netCache[s] = entry
-        return entry
-    }
-
-    /// Compact rate, sized to stay narrow in the menu bar: 0K, 845K, 12.3M.
-    static func rate(_ bytesPerSecond: Double) -> String {
-        let kb = bytesPerSecond / 1024
-        if kb < 1 { return "0K" }
-        if kb < 1024 { return "\(Int(kb))K" }
-        let mb = kb / 1024
-        return mb < 100 ? String(format: "%.1fM", mb) : "\(Int(mb))M"
-    }
-
-    // Everything below is rebuilt at most once per distinct string. Re-creating and
-    // re-measuring attributed strings every tick was the single largest cost in the app.
-    private static var valueCache: [String: (text: NSAttributedString, width: CGFloat, height: CGFloat)] = [:]
-
-    /// Caption glyphs are fixed per metric, so lay them out exactly once.
-    private static let captions: [Metric: [(glyph: NSAttributedString, dx: CGFloat)]] = {
-        var out: [Metric: [(NSAttributedString, CGFloat)]] = [:]
-        // Must stay the unmodified dynamic colour so it re-resolves for light/dark each draw.
-        // Dimming is applied via context alpha at draw time instead.
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: capFont, .foregroundColor: NSColor.labelColor,
-        ]
+    private static let symbols: [Metric: NSImage] = {
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        var out: [Metric: NSImage] = [:]
         for m in Metric.allCases {
-            out[m] = Array(m.caption).map { ch in
-                let a = NSAttributedString(string: String(ch), attributes: attrs)
-                return (a, (capWidth - a.size().width) / 2)
-            }
+            out[m] = NSImage(systemSymbolName: m.symbol, accessibilityDescription: m.title)?
+                .withSymbolConfiguration(config)
         }
         return out
     }()
 
-    private static func valueText(_ s: String) -> (text: NSAttributedString, width: CGFloat, height: CGFloat) {
-        if let hit = valueCache[s] { return hit }
-        let a = NSAttributedString(string: s, attributes: [.font: valFont, .foregroundColor: NSColor.labelColor])
-        let size = a.size()
-        let entry = (a, ceil(size.width), size.height)
+    /// The widest text each metric can show. Slots are sized for it, so the item never changes
+    /// width and never pushes the menu bar items to its left.
+    private static let valueWidths: [Metric: CGFloat] = {
+        let widest: [Metric: [String]] = [
+            .temp: ["100°"], .ram: ["100%"], .gpu: ["100%"],
+            .watts: ["199.9 W"], .net: ["999 KB/s", "99.9 MB/s"],
+        ]
+        var out: [Metric: CGFloat] = [:]
+        for (m, samples) in widest {
+            out[m] = samples.map { ceil(($0 as NSString).size(withAttributes: [.font: valFont]).width) }.max() ?? 0
+        }
+        return out
+    }()
+
+    /// Rebuilt at most once per distinct string and colour. Re-creating attributed strings
+    /// every tick was once the single largest cost in the app.
+    private static var valueCache: [String: (text: NSAttributedString, height: CGFloat)] = [:]
+
+    private static func valueText(_ s: String, _ severity: Severity) -> (text: NSAttributedString, height: CGFloat) {
+        let key = "\(severity.rawValue)|\(s)"
+        if let hit = valueCache[key] { return hit }
+        let a = NSAttributedString(string: s, attributes: [
+            .font: valFont, .foregroundColor: severity.color ?? NSColor.labelColor,
+        ])
+        let entry = (a, a.size().height)
         if valueCache.count > 128 { valueCache.removeAll(keepingCapacity: true) }
-        valueCache[s] = entry
+        valueCache[key] = entry
         return entry
     }
 
-    /// Value string per metric, or nil when the metric renders a gauge instead.
-    private static func value(_ m: Metric, _ s: Snapshot) -> String? {
+    private static func value(_ m: Metric, _ s: Snapshot) -> String {
         switch m {
-        case .cpu, .net: return nil
-        case .ram:   return "\(Int(s.ramPct.rounded()))%"
-        case .ssd:   return "\(Int(s.diskPct.rounded()))%"
-        case .temp:  return s.temp > 0 ? "\(Int(s.temp.rounded()))°" : "—"
-        case .watts: return String(format: "%.1fW", s.watts)
+        case .cpu:   return ""
+        case .temp:  return s.tempText
+        case .ram:   return s.ramText
+        case .net:   return rateText(s.netDown)
+        case .watts: return String(format: "%.1f W", s.watts)
         case .gpu:   return "\(Int(s.gpu.rounded()))%"
-        case .batt:  return "\(Int(s.battPct.rounded()))%"
-        case .fan:   return s.fan > 0 ? "\(Int(s.fan))" : "off"
         }
     }
 
-    /// Fill fraction for metrics that show a vertical gauge.
-    private static func fill(_ m: Metric, _ s: Snapshot) -> Double? {
+    private static func severity(_ m: Metric, _ s: Snapshot) -> Severity {
         switch m {
-        case .ram:  return s.ramPct / 100
-        case .ssd:  return s.diskPct / 100
-        case .batt: return s.battPct / 100
-        default:    return nil
+        case .temp: return s.heatSeverity
+        case .ram:  return s.memorySeverity
+        default:    return .normal
         }
     }
 
-    private static func width(_ m: Metric, _ s: Snapshot) -> CGFloat {
-        if m == .net {
-            return max(netText("\u{2193}" + rate(s.netDown)).width,
-                       netText("\u{2191}" + rate(s.netUp)).width) + 3
-        }
-        var w = capWidth
-        if m == .cpu { return w + 2 + 34 }
-        if fill(m, s) != nil { w += 2 + 5 }
-        if let v = value(m, s) { w += 3 + valueText(v).width }
-        return w
+    private static func width(_ m: Metric) -> CGFloat {
+        let symbol = symbols[m]?.size.width ?? 0
+        return symbol + symbolGap + (m == .cpu ? graphW : valueWidths[m] ?? 0)
     }
 
-    static let gap: CGFloat = 8
-
-    static func totalWidth(_ s: Snapshot, metrics: [Metric]) -> CGFloat {
-        let w = metrics.reduce(0) { $0 + width($1, s) }
+    static func totalWidth(metrics: [Metric]) -> CGFloat {
+        let w = metrics.reduce(0) { $0 + width($1) }
         return w + gap * CGFloat(max(metrics.count - 1, 0)) + 4
+    }
+
+    /// What VoiceOver reads for the item, e.g. "CPU 34 percent, Temperature 80 degrees".
+    static func spoken(_ s: Snapshot, metrics: [Metric]) -> String {
+        metrics.map { m -> String in
+            switch m {
+            case .cpu:   return "CPU \(Int(s.cpu.rounded())) percent"
+            case .temp:  return s.temp > 0 ? "Temperature \(Int(s.temp.rounded())) degrees" : "Temperature unavailable"
+            case .ram:   return "Memory \(Int(s.ramPct.rounded())) percent"
+            case .net:   return "Network \(rateText(s.netDown)) down"
+            case .watts: return String(format: "Power %.1f watts", s.watts)
+            case .gpu:   return "GPU \(Int(s.gpu.rounded())) percent"
+            }
+        }.joined(separator: ", ")
     }
 
     static func drawAll(_ s: Snapshot, history: [Double], metrics: [Metric]) {
         var x: CGFloat = 2
         for m in metrics {
             draw(m, s, history: history, at: x)
-            x += width(m, s) + gap
+            x += width(m) + gap
         }
     }
 
     private static func draw(_ m: Metric, _ s: Snapshot, history: [Double], at x: CGFloat) {
         let midY = height / 2
+        let sev = severity(m, s)
         var cx = x
-
-        // Down over up, the way a phone status bar shows it. The arrows label the rows,
-        // so this metric skips the three-letter caption the others use.
-        if m == .net {
-            let down = netText("\u{2193}" + rate(s.netDown))
-            let up = netText("\u{2191}" + rate(s.netUp))
-            let bottom = (height - down.height * 2) / 2
-            up.text.draw(at: NSPoint(x: cx, y: bottom))
-            down.text.draw(at: NSPoint(x: cx, y: bottom + down.height))
-            return
+        if let img = symbols[m] {
+            let r = NSRect(x: cx, y: (midY - img.size.height / 2).rounded(), width: img.size.width, height: img.size.height)
+            drawTinted(img, in: r, color: sev.color ?? .labelColor)
+            cx += img.size.width + symbolGap
         }
-
-        // Stacked three-letter caption, one glyph per row.
-        if let glyphs = captions[m] {
-            let block = capLineH * CGFloat(glyphs.count)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current?.cgContext.setAlpha(capAlpha)
-            for (i, g) in glyphs.enumerated() {
-                g.glyph.draw(at: NSPoint(x: cx + g.dx, y: midY + block / 2 - capLineH * CGFloat(i + 1)))
-            }
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        cx += capWidth
-
         if m == .cpu {
-            drawSparkline(history, rect: NSRect(x: cx + 2, y: midY - gaugeH / 2, width: 34, height: gaugeH))
+            drawSparkline(history, rect: NSRect(x: cx, y: midY - graphH / 2, width: graphW, height: graphH))
             return
         }
-        if let f = fill(m, s) {
-            drawGauge(f, rect: NSRect(x: cx + 2, y: midY - gaugeH / 2, width: 5, height: gaugeH))
-            cx += 7
-        }
-        if let v = value(m, s) {
-            let e = valueText(v)
-            e.text.draw(at: NSPoint(x: cx + 3, y: midY - e.height / 2))
-        }
+        let e = valueText(value(m, s), sev)
+        e.text.draw(at: NSPoint(x: cx, y: midY - e.height / 2))
     }
 
-    private static func drawGauge(_ fraction: Double, rect: NSRect) {
-        let path = NSBezierPath(roundedRect: rect, xRadius: 1.5, yRadius: 1.5)
-        NSColor.labelColor.withAlphaComponent(0.35).setStroke()
-        path.lineWidth = 1
-        path.stroke()
-
-        let h = rect.height * CGFloat(min(max(fraction, 0), 1))
-        guard h > 0 else { return }
-        let inner = NSRect(x: rect.minX + 1, y: rect.minY + 1,
-                           width: rect.width - 2, height: max(h - 2, 0.5))
-        NSColor.labelColor.setFill()
-        NSBezierPath(roundedRect: inner, xRadius: 0.8, yRadius: 0.8).fill()
+    /// A template symbol drawn by hand comes out black, so fill it with the colour here.
+    /// labelColor resolves against the menu bar's appearance at draw time.
+    private static func drawTinted(_ img: NSImage, in rect: NSRect, color: NSColor) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        img.draw(in: rect)
+        color.setFill()
+        rect.fill(using: .sourceAtop)
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
 
     private static func drawSparkline(_ history: [Double], rect: NSRect) {
@@ -255,7 +239,6 @@ enum Bar {
         path.fill()
     }
 }
-
 
 /// Draws the bar directly. Marking this view dirty is far cheaper than assigning a new
 /// image to the status item, which forces AppKit to re-run status bar layout each tick.

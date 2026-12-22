@@ -1,58 +1,78 @@
 import AppKit
 import SwiftUI
 import ServiceManagement
+import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let sensors = Sensors()
+    private let processes = Processes()
     private let model = VitalsModel()
-    private let popover = NSPopover()
 
     private let queue = DispatchQueue(label: "vitals.sampler", qos: .utility)
     private var timer: DispatchSourceTimer?
-    private var tick = 0
 
     private let bar = BarView()
+    private var lastSignature = ""
+
+    // Owned by the sampler queue: read and written only there.
     private var snap = Snapshot()
     private var history: [Double] = []
     private var metrics = Metric.enabled
-    private var lastSignature = ""
+    private var groups: [ProcGroup] = []
+    private var detailOpen = false
 
-    // Tier intervals in seconds, chosen from measured cost per source rather than by feel.
-    // Held as elapsed-time checks so they stay correct when the refresh rate changes.
+    /// Seconds between refreshes. The status item redraw costs far more than reading the
+    /// sensors, so this is the main lever on the app's footprint; 2 s is the measured sweet spot.
+    private let interval = 2.0
+    /// 60 samples at 2 s: the 2-minute window the bar graph and the menu describe.
     private let historyLength = 60
+    // Tier intervals in seconds, chosen from measured cost per source rather than by feel.
     private let mediumTier = 5.0    // temperature, power — ~680us a sample
-    private let slowTier = 30.0     // GPU, battery, fan — ~2.5ms a sample
-    private let diskTier = 300.0    // disk capacity — ~5.8ms a sample, and it barely moves
-    private var lastMedium = 0.0, lastSlow = 0.0, lastDisk = 0.0
+    private let slowTier = 30.0     // GPU — ~2.5ms a sample
+    private var lastMedium = 0.0, lastSlow = 0.0
+    private lazy var fanCount = sensors.fanCount()
 
-    /// Seconds between refreshes. The UI update costs far more than reading the sensors,
-    /// so this is the main lever on the app's total footprint.
-    static var interval: Double {
-        get {
-            let v = UserDefaults.standard.double(forKey: "interval")
-            return v >= 1 ? v : 2
-        }
-        set { UserDefaults.standard.set(newValue, forKey: "interval") }
-    }
+    // The detail menu, built once. Main thread only.
+    private var menu: NSMenu?
+    private var detailsMenu: NSMenu?
+    private var settingsMenu: NSMenu?
+    private var summaryView: NSHostingView<SummaryView>?
+    private var detailItems: [(item: NSMenuItem, label: String)] = []
+    private var appItems: [NSMenuItem] = []
+    private var appRows: [RowModel] = []
+    private var shownApps: [ProcID?] = []
+    private var lastGroups: [ProcGroup] = []
+    private var menuShown = false
+    /// True while the pointer is on an app row. The list then keeps its order, so a row
+    /// never changes under the pointer between opening its submenu and pressing Force Quit.
+    private var appsFrozen = false
+    private var icons: [String: NSImage] = [:]
+    private var fitCache: [String: String] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let button = statusItem.button {
             bar.frame = NSRect(x: 0, y: 0, width: 1, height: Bar.height)
             bar.autoresizingMask = [.width, .height]
             button.addSubview(bar)
+            button.setAccessibilityLabel("Vitals")
+            // Left, right and Control-click all open the one menu: nothing is hidden behind
+            // a secondary click.
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.target = self
+            button.action = #selector(clicked)
         }
-        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        statusItem.button?.target = self
-        statusItem.button?.action = #selector(clicked)
-
-        popover.behavior = .transient
+        model.onSortChange = { [weak self] in
+            guard let self else { return }
+            self.appsFrozen = false
+            self.updateApps(self.lastGroups)
+        }
 
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(self, selector: #selector(pause), name: NSWorkspace.willSleepNotification, object: nil)
         nc.addObserver(self, selector: #selector(resume), name: NSWorkspace.didWakeNotification, object: nil)
 
-        sampleAll()
+        queue.async { [weak self] in self?.sampleAll() }
         start()
     }
 
@@ -61,9 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func start() {
         let t = DispatchSource.makeTimerSource(queue: queue)
         // Generous leeway lets the OS coalesce our wakeups with others — meaningful on battery.
-        let every = AppDelegate.interval
-        // Generous leeway lets the OS coalesce our wakeups with others.
-        t.schedule(deadline: .now() + every, repeating: every, leeway: .milliseconds(250))
+        t.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(250))
         t.setEventHandler { [weak self] in self?.sample() }
         t.resume()
         timer = t
@@ -78,71 +96,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Cheap sources every refresh; the costlier ones ride their own elapsed-time tiers.
     private func sample() {
-        tick += 1
         readFast()
         let now = CFAbsoluteTimeGetCurrent()
         if now - lastMedium >= mediumTier { lastMedium = now; readMedium() }
         if now - lastSlow >= slowTier { lastSlow = now; readSlow() }
-        if now - lastDisk >= diskTier { lastDisk = now; readDisk() }
+        if detailOpen { readDetail() }
         publish()
     }
 
     private func sampleAll() {
         let now = CFAbsoluteTimeGetCurrent()
-        lastMedium = now; lastSlow = now; lastDisk = now
-        readFast(); readMedium(); readSlow(); readDisk(); publish()
+        lastMedium = now; lastSlow = now
+        readFast(); readMedium(); readSlow()
+        if detailOpen { readDetail() }
+        publish()
     }
 
     private func readFast() {
         let cores = sensors.cpuLoad()
         if !cores.isEmpty {
-            snap.perCore = cores
             snap.cpu = cores.reduce(0, +) / Double(cores.count)
-            let e = cores.prefix(sensors.eCount)
-            let p = cores.dropFirst(sensors.eCount)
-            snap.eCore = e.isEmpty ? 0 : e.reduce(0, +) / Double(e.count)
-            snap.pCore = p.isEmpty ? 0 : p.reduce(0, +) / Double(p.count)
-
             history.append(snap.cpu)
             if history.count > historyLength { history.removeFirst(history.count - historyLength) }
         }
-        let net = sensors.network()
-        snap.netDown = net.down; snap.netUp = net.up
+        if metrics.contains(.net) || detailOpen {
+            let net = sensors.network()
+            snap.netDown = net.down; snap.netUp = net.up
+        }
 
         let m = sensors.memory()
         snap.ramPct = m.pct; snap.ramUsedGB = m.usedGB; snap.ramTotalGB = m.totalGB
-        snap.swapGB = m.swapGB; snap.pressure = m.pressure
+        snap.swapGB = m.swapGB; snap.memLevel = m.level
+        snap.thermal = ProcessInfo.processInfo.thermalState
     }
+
+    // The tiers below serve the menu bar, so each source is read only while its metric is
+    // shown there. readDetail covers what the detail menu needs, and only while it is open.
 
     private func readMedium() {
-        snap.temp = sensors.cpuTemp()
-        snap.watts = sensors.power()
-    }
-
-    /// Disk capacity is by far the costliest source and the slowest to change, so it
-    /// gets its own very slow tier instead of riding along with the others.
-    private func readDisk() {
-        let d = sensors.disk()
-        snap.diskPct = d.pct; snap.diskFreeGB = d.freeGB; snap.diskTotalGB = d.totalGB
+        if metrics.contains(.temp) { snap.temp = sensors.cpuTemp() }
+        if metrics.contains(.watts) { snap.watts = sensors.power() }
     }
 
     private func readSlow() {
-        snap.fan = sensors.fanRPM()
+        if metrics.contains(.gpu) { snap.gpu = sensors.gpuUsage() }
+    }
+
+    /// Everything the detail menu shows beyond the fast tier, read every refresh while it is
+    /// open so it stays live. About 3ms in all; never runs while the menu is closed.
+    private func readDetail() {
+        snap.temp = sensors.cpuTemp()
+        snap.watts = sensors.power()
+        if fanCount > 0 { snap.fan = sensors.fanRPM() }
         snap.gpu = sensors.gpuUsage()
-        snap.battTemp = sensors.batteryTemp()
-        let b = sensors.battery()
-        snap.battPct = b.pct; snap.battHealth = b.health; snap.battCycles = b.cycles
-        snap.charging = b.charging; snap.timeLeft = b.timeLeft
+        groups = processes.scan()
     }
 
     private func publish() {
-        let s = snap, h = history, ms = metrics
+        let s = snap, h = history, ms = metrics, g = groups
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if self.popover.isShown {
-                self.model.snap = s
-                self.model.history = h
-            }
+            if self.menuShown { self.updateMenu(s, h, g) }
             self.redrawIfChanged(s, h, ms)
         }
     }
@@ -150,117 +164,339 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Re-renders only when something actually visible changed.
     private func redrawIfChanged(_ s: Snapshot, _ h: [Double], _ ms: [Metric]) {
         var sig = ms.map(\.rawValue).joined(separator: ",")
-        sig += "|\(Int(s.ramPct))|\(Int(s.diskPct))|\(Int(s.temp))|\(Int(s.watts * 10))"
-        sig += "|\(Int(s.gpu))|\(Int(s.battPct))|\(Int(s.fan))"
-        if ms.contains(.net) { sig += "|\(Bar.rate(s.netDown))|\(Bar.rate(s.netUp))" }
+        sig += "|\(Int(s.ramPct.rounded()))|\(s.tempText)|\(Int(s.watts * 10))|\(Int(s.gpu))"
+        sig += "|\(s.memLevel)|\(s.thermal.rawValue)"
+        if ms.contains(.net) { sig += "|\(rateText(s.netDown))" }
         if ms.contains(.cpu) { sig += "|" + h.map { String(Int($0)) }.joined(separator: ".") }
         guard sig != lastSignature else { return }
         lastSignature = sig
 
         bar.snap = s; bar.history = h; bar.metrics = ms
-        let w = Bar.totalWidth(s, metrics: ms)
+        let w = Bar.totalWidth(metrics: ms)
         if abs(statusItem.length - w) > 0.5 { statusItem.length = w }
         bar.needsDisplay = true
+        statusItem.button?.setAccessibilityValue(Bar.spoken(s, metrics: ms))
     }
 
-    // MARK: interaction
+    // MARK: the menu
 
-    @objc private func clicked() {
-        if NSApp.currentEvent?.type == .rightMouseUp {
-            showMenu()
-        } else if popover.isShown {
-            popover.performClose(nil)
-        } else if let button = statusItem.button {
-            if popover.contentViewController == nil {
-                popover.contentViewController = NSHostingController(
-                    rootView: DetailView(model: model, pCount: sensors.pCount, eCount: sensors.eCount))
+    @objc private func clicked() { showMenu() }
+
+    /// A real NSMenu, so the system draws the glass, border, position and highlight exactly
+    /// as it does for every other menu bar menu.
+    private func showMenu() {
+        guard let button = statusItem.button else { return }
+        let menu = self.menu ?? buildMenu()
+
+        // Read synchronously, so the menu opens with live values and its app list already
+        // in place. A few ms, once per open; disk space is read here and nowhere else.
+        let (s, h, g) = queue.sync { () -> (Snapshot, [Double], [ProcGroup]) in
+            detailOpen = true
+            snap.diskFreeGB = sensors.diskFreeGB()
+            if metrics.contains(.net) == false { _ = sensors.network() }   // baseline for the rate
+            readDetail()
+            return (snap, history, groups)
+        }
+        menuShown = true
+        appsFrozen = false
+        updateMenu(s, h, g)
+        if let v = summaryView { v.frame.size = v.fittingSize }
+
+        // Clicking a status item that has a menu opens it in the system's own place and
+        // highlights the item. Attach it only for this click, so the action keeps firing.
+        statusItem.menu = menu
+        button.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    private func buildMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+
+        let summary = NSHostingView(rootView: SummaryView(model: model))
+        summary.frame.size = summary.fittingSize
+        summaryView = summary
+        menu.addItem(viewItem(summary))
+
+        // Numbers most people rarely need, one hover away.
+        let details = NSMenu()
+        details.autoenablesItems = false
+        var labels = ["GPU"]
+        if fanCount > 0 { labels.append("Fan") }
+        labels += ["Swap Used", "Network", "Power", "Disk Free"]
+        for label in labels {
+            let item = NSMenuItem(title: label, action: nil, keyEquivalent: "")
+            details.addItem(item)
+            detailItems.append((item, label))
+        }
+        details.addItem(.separator())
+        let cores = sysctlInt("hw.logicalcpu")
+        let chip = NSMenuItem(title: "\(sysctlString("machdep.cpu.brand_string")) · \(cores) cores · "
+                              + String(format: "%.0f GB", Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824),
+                              action: nil, keyEquivalent: "")
+        chip.isEnabled = false
+        details.addItem(chip)
+        detailsMenu = details
+        let more = NSMenuItem(title: "More Details", action: nil, keyEquivalent: "")
+        more.submenu = details
+        menu.addItem(more)
+
+        menu.addItem(.separator())
+        let header = NSHostingView(rootView: AppsHeaderView(model: model))
+        header.frame.size = header.fittingSize
+        menu.addItem(viewItem(header))
+        for _ in 0..<Processes.rows {
+            let row = RowModel()
+            let card = NSHostingView(rootView: ForceQuitCard(row: row) { [weak self] id in self?.forceQuit(id) })
+            card.frame.size = NSSize(width: 250, height: 110)
+            let sub = NSMenu()
+            sub.addItem(viewItem(card))
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.submenu = sub
+            // macOS 27 hides menu item images unless asked. App icons here are content, as
+            // in the Force Quit window, not decoration.
+            if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
+            appItems.append(item)
+            appRows.append(row)
+            shownApps.append(nil)
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+        let monitor = NSMenuItem(title: "Open Activity Monitor", action: #selector(openActivityMonitor), keyEquivalent: "")
+        monitor.target = self
+        menu.addItem(monitor)
+        let settings = NSMenu()
+        settings.delegate = self
+        settings.autoenablesItems = false
+        settingsMenu = settings
+        let settingsItem = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
+        settingsItem.submenu = settings
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit Vitals", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quit)
+
+        self.menu = menu
+        return menu
+    }
+
+    private func viewItem(_ view: NSView) -> NSMenuItem {
+        let item = NSMenuItem()
+        item.view = view
+        return item
+    }
+
+    private func updateMenu(_ s: Snapshot, _ h: [Double], _ g: [ProcGroup]) {
+        model.snap = s
+        model.history = h
+        updateDetails(s)
+        updateApps(g)
+    }
+
+    private func updateDetails(_ s: Snapshot) {
+        for (item, label) in detailItems {
+            let value: String
+            switch label {
+            case "GPU":       value = "\(Int(s.gpu.rounded()))%"
+            case "Fan":       value = s.fan > 0 ? "\(Int(s.fan).formatted()) rpm" : "Off"
+            case "Swap Used": value = String(format: "%.1f GB", s.swapGB)
+            case "Network":   value = "↓ \(rateText(s.netDown))   ↑ \(rateText(s.netUp))"
+            case "Power":     value = String(format: "%.1f W", s.watts)
+            default:          value = s.diskFreeGB > 0 ? String(format: "%.0f GB", s.diskFreeGB) : "—"
             }
-            model.snap = snap
-            model.history = history
-
-            // SwiftUI reports its height only after a layout pass. Without this the popover
-            // is positioned before it knows its size and ends up running off the top of the
-            // screen, behind the notch.
-            if let view = popover.contentViewController?.view {
-                view.layoutSubtreeIfNeeded()
-                let fitted = view.fittingSize
-                if fitted.height > 0 {
-                    popover.contentSize = fitted
-                    popover.contentViewController?.preferredContentSize = fitted
-                }
-            }
-
-            queue.async { [weak self] in self?.sampleAll() }
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+            item.attributedTitle = tabbed(label, value: value, at: 210)
         }
     }
 
-    private func showMenu() {
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Show in menu bar", action: nil, keyEquivalent: "").isEnabled = false
+    // MARK: app rows
 
+    private func updateApps(_ g: [ProcGroup]) {
+        lastGroups = g
+        guard !appItems.isEmpty else { return }     // the menu is not built yet
+        let byID = Dictionary(g.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let next: [ProcGroup?]
+        if appsFrozen {
+            // Same apps in the same rows; only their values change.
+            next = shownApps.map { $0.flatMap { byID[$0] } }
+        } else {
+            let sorted = model.sortByCPU
+                ? g.sorted { ($0.cpu ?? -1, $0.memory) > ($1.cpu ?? -1, $1.memory) }
+                : g.sorted { $0.memory > $1.memory }
+            let top = Array(sorted.prefix(Processes.rows))
+            next = (0..<Processes.rows).map { $0 < top.count ? top[$0] : nil }
+        }
+        for (i, item) in appItems.enumerated() {
+            guard let group = next[i] else {
+                // A frozen row whose app has exited keeps its place, greyed out.
+                if appsFrozen, shownApps[i] != nil { item.isEnabled = false } else { item.isHidden = true }
+                continue
+            }
+            shownApps[i] = group.id
+            item.isHidden = false
+            item.isEnabled = true
+            item.image = icon(for: group)
+            item.attributedTitle = appTitle(group)
+            item.toolTip = group.command
+            // Vitals itself and loginwindow have no Force Quit.
+            if group.killable {
+                if item.submenu == nil { item.submenu = cardMenus[i] }
+            } else if item.submenu != nil {
+                cardMenus[i] = item.submenu
+                item.submenu = nil
+            }
+            appRows[i].group = group
+        }
+    }
+    private lazy var cardMenus: [NSMenu?] = appItems.map(\.submenu)
+
+    /// "claude --resume ac6d…" with the arguments in grey and the value at the right edge.
+    private func appTitle(_ g: ProcGroup) -> NSAttributedString {
+        let font = NSFont.menuFont(ofSize: 0)
+        let value = model.sortByCPU ? cpuText(g) : memoryText(g.memory)
+        let name = fit(g.name, g.detail, font: font, width: 140)
+        let out = NSMutableAttributedString(string: name.0, attributes: [.font: font])
+        if !name.1.isEmpty {
+            out.append(NSAttributedString(string: " " + name.1, attributes: [
+                .font: font, .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+        }
+        // Title text starts ~38 pt in, after the icon; a tab stop at 198 ends the value
+        // ~64 pt before the edge, room for the submenu arrow, and keeps the menu 300 pt wide.
+        out.append(tabbed("", value: value, at: 198))
+        out.addAttribute(.paragraphStyle, value: tabStyle(198), range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    /// Native menu items never truncate their titles, they widen the menu, so long names
+    /// are cut here. Cached: the same names come back every refresh.
+    private func fit(_ name: String, _ detail: String, font: NSFont, width: CGFloat) -> (String, String) {
+        let key = name + "\u{0}" + detail
+        if let hit = fitCache[key] {
+            let parts = hit.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false)
+            return (String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
+        }
+        let measure = { (s: String) in (s as NSString).size(withAttributes: [.font: font]).width }
+        var n = name, d = detail
+        while measure(d.isEmpty ? n : n + " " + d) > width, !d.isEmpty { d = String(d.dropLast(2)) + "…"; if d.count <= 1 { d = "" } }
+        while measure(n) > width, n.count > 2 { n = String(n.dropLast(2)) + "…" }
+        if fitCache.count > 256 { fitCache.removeAll() }
+        fitCache[key] = n + "\u{0}" + d
+        return (n, d)
+    }
+
+    private func tabStyle(_ at: CGFloat) -> NSParagraphStyle {
+        let p = NSMutableParagraphStyle()
+        p.tabStops = [NSTextTab(textAlignment: .right, location: at)]
+        return p
+    }
+
+    /// A label with its value right-aligned at `at`, so values line up in a column.
+    private func tabbed(_ label: String, value: String, at: CGFloat) -> NSAttributedString {
+        let font = NSFont.menuFont(ofSize: 0)
+        let digits = NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
+        let out = NSMutableAttributedString(string: label, attributes: [.font: font])
+        out.append(NSAttributedString(string: "\t" + value, attributes: [.font: digits]))
+        out.addAttribute(.paragraphStyle, value: tabStyle(at), range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    private func icon(for g: ProcGroup) -> NSImage {
+        let key = g.appPath ?? ""
+        if let hit = icons[key] { return hit }
+        let img = g.appPath.map { NSWorkspace.shared.icon(forFile: $0) }
+            ?? NSWorkspace.shared.icon(for: .unixExecutable)
+        img.size = NSSize(width: 16, height: 16)
+        icons[key] = img
+        return img
+    }
+
+    private func forceQuit(_ id: ProcID) {
+        queue.async { [weak self] in self?.processes.terminate(id) }
+        // Closing the menu is the feedback: the next open no longer lists the app.
+        menu?.cancelTracking()
+    }
+
+    @objc private func openActivityMonitor() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor") else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    // MARK: NSMenuDelegate
+
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        guard menu === self.menu else { return }
+        appsFrozen = item.map { appItems.contains($0) } ?? false
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === settingsMenu { fillSettings(menu) }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === self.menu else { return }
+        menuShown = false
+        appsFrozen = false
+        // Stops the scanning that only the menu needs, and drops its cached state.
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.detailOpen = false
+            self.groups = []
+            self.processes.reset()
+        }
+    }
+
+    // MARK: settings
+
+    private func fillSettings(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let shown = Metric.enabled
+        menu.addItem(sectionHeader("Show in Menu Bar (up to \(Metric.maxShown))"))
         for m in Metric.allCases {
             let item = NSMenuItem(title: m.title, action: #selector(toggleMetric(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = m.rawValue
-            item.state = metrics.contains(m) ? .on : .off
-            // Surfacing the cost keeps the "why is this lightweight" answer visible.
-            item.toolTip = "Sampling cost: \(m.costNote)"
+            let on = shown.contains(m)
+            item.state = on ? .on : .off
+            // The last metric cannot be turned off, and no fourth can be turned on.
+            item.isEnabled = on ? shown.count > 1 : shown.count < Metric.maxShown
             menu.addItem(item)
         }
-
         menu.addItem(.separator())
-        let rate = NSMenuItem(title: "Refresh rate", action: nil, keyEquivalent: "")
-        rate.isEnabled = false
-        menu.addItem(rate)
-        for v in [1.0, 2.0, 5.0] {
-            let item = NSMenuItem(title: v == 1 ? "1 second" : "\(Int(v)) seconds",
-                                  action: #selector(setInterval(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = v
-            item.state = AppDelegate.interval == v ? .on : .off
-            menu.addItem(item)
-        }
-
-        menu.addItem(.separator())
-        let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
+        let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
+    }
 
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Vitals", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-
-        if let button = statusItem.button {
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
-        }
+    private func sectionHeader(_ title: String) -> NSMenuItem {
+        if #available(macOS 14, *) { return NSMenuItem.sectionHeader(title: title) }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
     }
 
     @objc private func toggleMetric(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let m = Metric(rawValue: raw) else { return }
-        var next = metrics
+        var next = Metric.enabled
         if let i = next.firstIndex(of: m) {
-            guard next.count > 1 else { return }        // never leave the bar empty
+            guard next.count > 1 else { return }
             next.remove(at: i)
         } else {
+            guard next.count < Metric.maxShown else { return }
             next.append(m)
         }
         // Keep a stable left-to-right order regardless of toggle sequence.
         next.sort { a, b in
             (Metric.allCases.firstIndex(of: a) ?? 0) < (Metric.allCases.firstIndex(of: b) ?? 0)
         }
-        metrics = next
         Metric.enabled = next
-        queue.async { [weak self] in self?.sampleAll() }
-    }
-
-    @objc private func setInterval(_ sender: NSMenuItem) {
-        guard let v = sender.representedObject as? Double else { return }
-        AppDelegate.interval = v
-        timer?.cancel()
-        timer = nil
-        start()
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.metrics = next
+            self.sampleAll()
+        }
     }
 
     @objc private func toggleLogin() {
@@ -271,7 +507,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try SMAppService.mainApp.register()
             }
         } catch {
-            NSLog("vitals: login item toggle failed — \(error.localizedDescription)")
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "Vitals could not change Open at Login"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
         }
     }
 }

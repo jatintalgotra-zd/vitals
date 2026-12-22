@@ -23,7 +23,7 @@ echo "==> compiling app (Swift)"
 # -swift-version 5 keeps us out of Swift 6 strict-concurrency churn for a single-delegate app.
 swiftc -O -swift-version 5 -target "$TARGET" \
     -import-objc-header src/Bridging.h \
-    src/Sensors.swift src/UI.swift src/Detail.swift src/main.swift \
+    src/Sensors.swift src/Processes.swift src/UI.swift src/Detail.swift src/main.swift \
     "$BUILD/smc.o" \
     -framework AppKit -framework SwiftUI -framework IOKit -framework ServiceManagement \
     -o "$APP/Contents/MacOS/Vitals"

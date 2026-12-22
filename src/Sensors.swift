@@ -1,28 +1,20 @@
 import Foundation
 import IOKit
-import IOKit.ps
 
 struct Snapshot {
     var cpu = 0.0                 // whole-machine busy %
-    var pCore = 0.0               // performance cluster busy %
-    var eCore = 0.0               // efficiency cluster busy %
-    var perCore: [Double] = []
 
     var ramPct = 0.0, ramUsedGB = 0.0, ramTotalGB = 0.0
-    var swapGB = 0.0, pressure = "—"
+    var swapGB = 0.0
+    var memLevel = 1              // kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical
+    var thermal = ProcessInfo.ThermalState.nominal
 
-    var diskPct = 0.0, diskFreeGB = 0.0, diskTotalGB = 0.0
-
-    var temp = 0.0                // CPU die °C
-    var battTemp = 0.0
-    var watts = 0.0               // whole-system draw
+    var temp = 0.0                // CPU die °C, 0 when unreadable
     var fan = 0.0                 // RPM
     var gpu = 0.0                 // %
-
-    var battPct = 0.0, battHealth = 0.0, battCycles = 0
-    var charging = false, timeLeft = -1
-
+    var watts = 0.0               // whole-system draw
     var netDown = 0.0, netUp = 0.0     // bytes per second
+    var diskFreeGB = 0.0          // read once per detail menu open
 }
 
 func sysctlInt(_ name: String) -> Int {
@@ -32,9 +24,6 @@ func sysctlInt(_ name: String) -> Int {
 }
 
 final class Sensors {
-    /// Verified empirically on M4: Mach lists efficiency cores first, performance cores last.
-    let eCount = sysctlInt("hw.perflevel1.logicalcpu")
-    let pCount = sysctlInt("hw.perflevel0.logicalcpu")
     private let totalRAM = Double(ProcessInfo.processInfo.physicalMemory)
 
     private var prevBusy: [Double] = []
@@ -107,7 +96,7 @@ final class Sensors {
         return (Double(rx - prevRx) / dt, Double(tx - prevTx) / dt)
     }
 
-    func memory() -> (pct: Double, usedGB: Double, totalGB: Double, swapGB: Double, pressure: String) {
+    func memory() -> (pct: Double, usedGB: Double, totalGB: Double, swapGB: Double, level: Int) {
         var pageSize: vm_size_t = 0
         host_page_size(mach_host_self(), &pageSize)
 
@@ -118,7 +107,7 @@ final class Sensors {
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &c)
             }
         }
-        guard kr == KERN_SUCCESS else { return (0, 0, totalRAM / 1e9, 0, "—") }
+        guard kr == KERN_SUCCESS else { return (0, 0, totalRAM / 1_073_741_824, 0, 1) }
 
         // "Used" as macOS counts it: resident + wired + compressed. Inactive is reclaimable.
         let used = Double(UInt64(v.active_count) + UInt64(v.wire_count) + UInt64(v.compressor_page_count))
@@ -128,14 +117,14 @@ final class Sensors {
         var xswSize = MemoryLayout<xsw_usage>.size
         let swap = sysctlbyname("vm.swapusage", &xsw, &xswSize, nil, 0) == 0 ? Double(xsw.xsu_used) : 0
 
+        // The system's own memory health signal, the one Activity Monitor colours its graph by.
         let level = sysctlInt("kern.memorystatus_vm_pressure_level")
-        let label = level == 1 ? "Normal" : level == 2 ? "Warning" : level == 4 ? "Critical" : "—"
 
         return (used / totalRAM * 100, used / 1_073_741_824, totalRAM / 1_073_741_824,
-                swap / 1_073_741_824, label)
+                swap / 1_073_741_824, level == 2 || level == 4 ? level : 1)
     }
 
-    // MARK: medium tier — ~700us for both keys, run at 3s
+    // MARK: medium tier — ~700us for both keys, run at 5s
 
     /// P-core die temperature. Tp01/Tp09 match what Sensei and iStat report.
     func cpuTemp() -> Double {
@@ -149,7 +138,8 @@ final class Sensors {
 
     func power() -> Double { read("PSTR", max: 200) }
     func fanRPM() -> Double { read("F0Ac", max: 10000) }
-    func batteryTemp() -> Double { read("TB0T", max: 120) }
+    /// 0 on fanless Macs such as the MacBook Air, so the UI can leave the fan out.
+    func fanCount() -> Int { Int(read("FNum", max: 16)) }
 
     private func read(_ key: String, max limit: Double) -> Double {
         var v = 0.0
@@ -157,15 +147,13 @@ final class Sensors {
         return v
     }
 
-    // MARK: slow tier — run at 30s
+    // MARK: slow — GPU at 30 s; disk only when the detail menu opens
 
-    func disk() -> (pct: Double, freeGB: Double, totalGB: Double) {
-        let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]
-        guard let vals = try? URL(fileURLWithPath: "/").resourceValues(forKeys: keys),
-              let total = vals.volumeTotalCapacity,
-              let free = vals.volumeAvailableCapacityForImportantUsage else { return (0, 0, 0) }
-        let t = Double(total), f = Double(free)
-        return ((t - f) / t * 100, f / 1_073_741_824, t / 1_073_741_824)
+    /// ~5.8 ms, so it is read once per detail menu open and never on a timer.
+    func diskFreeGB() -> Double {
+        guard let vals = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let free = vals.volumeAvailableCapacityForImportantUsage else { return 0 }
+        return Double(free) / 1e9      // decimal GB, as Finder shows disk space
     }
 
     func gpuUsage() -> Double {
@@ -184,52 +172,5 @@ final class Sensors {
             return Double(util)
         }
         return 0
-    }
-
-    func battery() -> (pct: Double, health: Double, cycles: Int, charging: Bool, timeLeft: Int) {
-        var pct = 0.0, charging = false, timeLeft = -1
-        if let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-           let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] {
-            for ps in list {
-                guard let d = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any]
-                else { continue }
-                if let cur = d[kIOPSCurrentCapacityKey] as? Int, let mx = d[kIOPSMaxCapacityKey] as? Int, mx > 0 {
-                    pct = Double(cur) / Double(mx) * 100
-                }
-                charging = (d[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
-                if let t = d[kIOPSTimeToEmptyKey] as? Int, t > 0 { timeLeft = t }
-                if charging, let t = d[kIOPSTimeToFullChargeKey] as? Int, t > 0 { timeLeft = t }
-            }
-        }
-
-        var health = 0.0, cycles = 0
-        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-        if svc != 0 {
-            defer { IOObjectRelease(svc) }
-            var props: Unmanaged<CFMutableDictionary>?
-            if IORegistryEntryCreateCFProperties(svc, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-               let d = props?.takeRetainedValue() as? [String: Any] {
-                cycles = d["CycleCount"] as? Int ?? 0
-
-                // Several capacity keys exist and they disagree. AppleRawMaxCapacity is an
-                // instantaneous estimate that reads low while charging; the nominal figures are
-                // filtered. ShutDownNominalChargeCapacity is the one that reproduces the
-                // "Maximum Capacity" percentage System Settings reports on this hardware.
-                // Deliberately NOT MaxCapacity — on Apple Silicon that is a percentage (100),
-                // not a charge in mAh, so using it as a fallback yields nonsense.
-                // ShutDownNominalChargeCapacity is nested, not top level. It is also the only
-                // one of these that holds steady as the charge level moves, which is what a
-                // health figure should do.
-                let shutdown = d["BatteryShutdownReason"] as? [String: Any] ?? [:]
-                let candidates = [shutdown["ShutDownNominalChargeCapacity"],
-                                  d["NominalChargeCapacity"],
-                                  d["AppleRawMaxCapacity"]]
-                if let design = d["DesignCapacity"] as? Int, design > 0,
-                   let maxCap = candidates.lazy.compactMap({ $0 as? Int }).first(where: { $0 > 0 }) {
-                    health = Double(maxCap) / Double(design) * 100
-                }
-            }
-        }
-        return (pct, health, cycles, charging, timeLeft)
     }
 }
