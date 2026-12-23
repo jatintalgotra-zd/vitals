@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var metrics = Metric.enabled
     private var groups: [ProcGroup] = []
     private var detailOpen = false
+    /// False while the Servers tab is open: the app list is then not shown, so not scanned.
+    private var scanApps = true
 
     /// Seconds between refreshes. The status item redraw costs far more than reading the
     /// sensors, so this is the main lever on the app's footprint; 2 s is the measured sweet spot.
@@ -56,6 +58,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var icons: [String: NSImage] = [:]
     private var fitCache: [String: String] = [:]
 
+    // The two tabs. System items hide on the Servers tab and server items on the System tab;
+    // NSMenu handles items appearing and disappearing while it is open.
+    private var systemItems: [NSMenuItem] = []
+    /// Every Servers-tab item, with the group it belongs to and whether it is a server row
+    /// (shown only while its group is open) or a group header.
+    private var serverItems: [(item: NSMenuItem, group: String, isRow: Bool)] = []
+    /// The first footer item. Server items are inserted just before it.
+    private var footerStart: NSMenuItem?
+    private let servers = ServersModel()
+    private var processServers: [Server] = []
+    private var containers: [Server] = []
+    private var dockerBusy = false
+    /// True from the moment the menu is on screen until it closes.
+    private var menuOnScreen = false
+    /// What the server items were last built from, so an unchanged scan touches nothing.
+    private var builtServers = ""
+    /// A scan arrived while the System tab was shown; the items are rebuilt on switching.
+    private var serversStale = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let button = statusItem.button {
             bar.frame = NSRect(x: 0, y: 0, width: 1, height: Bar.height)
@@ -69,6 +90,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.action = #selector(clicked)
         }
         settingsModel.toggle = { [weak self] m in self?.toggleMetric(m) }
+        model.onTabChange = { [weak self] in self?.tabChanged() }
+        servers.refresh = { [weak self] in self?.rescanServers() }
+        servers.toggle = { [weak self] group in self?.toggle(group) }
+        servers.kill = { [weak self] list in self?.kill(list) }
         model.onSortChange = { [weak self] in
             guard let self else { return }
             self.appsFrozen = false
@@ -107,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let now = CFAbsoluteTimeGetCurrent()
         if now - lastMedium >= mediumTier { lastMedium = now; readMedium() }
         if now - lastSlow >= slowTier { lastSlow = now; readSlow() }
-        if detailOpen { readDetail() }
+        if detailOpen && scanApps { readDetail() }
         publish()
     }
 
@@ -115,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let now = CFAbsoluteTimeGetCurrent()
         lastMedium = now; lastSlow = now
         readFast(); readMedium(); readSlow()
-        if detailOpen { readDetail() }
+        if detailOpen && scanApps { readDetail() }
         publish()
     }
 
@@ -194,10 +219,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         let menu = self.menu ?? buildMenu()
 
-        // Read synchronously, so the menu opens with live values and its app list already
-        // in place. A few ms, once per open; disk space is read here and nowhere else.
+        // Read synchronously, so the menu opens with live values and its lists already in
+        // place. A few ms, once per open; disk space is read here and nowhere else.
+        let onSystem = model.tab == .system
         let (s, h, g) = queue.sync { () -> (Snapshot, [Double], [ProcGroup]) in
             detailOpen = true
+            scanApps = onSystem
             snap.diskFreeGB = sensors.diskFreeGB()
             if metrics.contains(.net) == false { _ = sensors.network() }   // baseline for the rate
             readDetail()
@@ -207,6 +234,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appsFrozen = false
         updateMenu(s, h, g)
         if let v = summaryView { v.frame.size = v.fittingSize }
+        // The port scan is 1.8 ms, so it runs on every open: the Servers tab shows its count.
+        // Docker is a separate program (~0.1 s), so it answers in the background.
+        processServers = Servers.scan()
+        rebuildServerItems()
+        refreshContainers()
 
         // Clicking a status item that has a menu opens it in the system's own place and
         // highlights the item. Attach it only for this click, so the action keeps firing.
@@ -220,10 +252,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
 
+        let tabs = NSHostingView(rootView: TabBarView(model: model, servers: servers))
+        tabs.frame.size = tabs.fittingSize
+        menu.addItem(viewItem(tabs))
+
         let summary = NSHostingView(rootView: SummaryView(model: model))
         summary.frame.size = summary.fittingSize
         summaryView = summary
         menu.addItem(viewItem(summary))
+        systemItems.append(menu.items.last!)
 
         // Numbers most people rarely need, one hover away.
         let details = NSMenu()
@@ -247,11 +284,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let more = NSMenuItem(title: "More Details", action: nil, keyEquivalent: "")
         more.submenu = details
         menu.addItem(more)
+        systemItems.append(more)
 
-        menu.addItem(.separator())
+        let appsSeparator = NSMenuItem.separator()
+        menu.addItem(appsSeparator)
+        systemItems.append(appsSeparator)
         let header = NSHostingView(rootView: AppsHeaderView(model: model))
         header.frame.size = header.fittingSize
-        menu.addItem(viewItem(header))
+        let headerItem = viewItem(header)
+        menu.addItem(headerItem)
+        systemItems.append(headerItem)
         for _ in 0..<Processes.rows {
             let row = RowModel()
             let card = NSHostingView(rootView: ForceQuitCard(row: row) { [weak self] id in self?.forceQuit(id) })
@@ -269,7 +311,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
 
-        menu.addItem(.separator())
+        let footerSeparator = NSMenuItem.separator()
+        menu.addItem(footerSeparator)
+        footerStart = footerSeparator
         let monitor = NSMenuItem(title: "Open Activity Monitor", action: #selector(openActivityMonitor), keyEquivalent: "")
         monitor.target = self
         menu.addItem(monitor)
@@ -319,8 +363,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: app rows
 
     private func updateApps(_ g: [ProcGroup]) {
-        lastGroups = g
-        guard !appItems.isEmpty else { return }     // the menu is not built yet
+        if !g.isEmpty || model.tab == .system { lastGroups = g }
+        // Not built yet, or the Servers tab is open and the app rows stay hidden.
+        guard !appItems.isEmpty, model.tab == .system else { return }
         let byID = Dictionary(g.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let next: [ProcGroup?]
         if appsFrozen {
@@ -361,17 +406,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func appTitle(_ g: ProcGroup) -> NSAttributedString {
         let font = NSFont.menuFont(ofSize: 0)
         let value = model.sortByCPU ? cpuText(g) : memoryText(g.memory)
-        let name = fit(g.name, g.detail, font: font, width: 140)
+        let name = fit(g.name, g.detail, font: font, width: 180)
         let out = NSMutableAttributedString(string: name.0, attributes: [.font: font])
         if !name.1.isEmpty {
             out.append(NSAttributedString(string: " " + name.1, attributes: [
                 .font: font, .foregroundColor: NSColor.secondaryLabelColor,
             ]))
         }
-        // Title text starts ~38 pt in, after the icon; a tab stop at 198 ends the value
-        // ~64 pt before the edge, room for the submenu arrow, and keeps the menu 300 pt wide.
-        out.append(tabbed("", value: value, at: 198))
-        out.addAttribute(.paragraphStyle, value: tabStyle(198), range: NSRange(location: 0, length: out.length))
+        // Title text starts ~38 pt in, after the icon; a tab stop at 238 ends the value
+        // ~64 pt before the edge, room for the submenu arrow, in the 340 pt menu.
+        out.append(tabbed("", value: value, at: 238))
+        out.addAttribute(.paragraphStyle, value: tabStyle(238), range: NSRange(location: 0, length: out.length))
         return out
     }
 
@@ -424,6 +469,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu?.cancelTracking()
     }
 
+    // MARK: tabs and servers
+
+    private func tabChanged() {
+        let onSystem = model.tab == .system
+        appsFrozen = false
+        servers.hovered = nil
+        if !onSystem && serversStale { rebuildServerItems() }
+        applyTab()
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.scanApps = onSystem
+            // Back on System: refresh the app list now rather than at the next tick.
+            if onSystem && self.detailOpen { self.readDetail(); self.publish() }
+        }
+        if !onSystem { rescanServers() }
+    }
+
+    /// Shows the open tab's items and hides the other's.
+    private func applyTab() {
+        let onSystem = model.tab == .system
+        for item in systemItems { item.isHidden = !onSystem }
+        if onSystem { updateApps(lastGroups) } else { appItems.forEach { $0.isHidden = true } }
+        for entry in serverItems {
+            entry.item.isHidden = onSystem || (entry.isRow && !servers.expanded.contains(entry.group))
+        }
+    }
+
+    /// Replaces the Servers tab's items with the latest scan: one item per group header and
+    /// per server, so opening a group only shows items, and the menu resizes itself.
+    private func rebuildServerItems() {
+        guard let menu, let footerStart else { return }
+        let all = processServers + containers
+        servers.count = all.count
+
+        // Changing an open menu's items makes NSMenu lay it out again, and the rows below
+        // the change sometimes do not redraw, leaving a blank gap above the footer. So an open
+        // menu is only changed when the change shows: not while the System tab hides these
+        // items, and not when the scan found the same servers as last time.
+        if menuOnScreen && model.tab == .system { serversStale = true; return }
+        let signature = all.map { "\($0.group.key)|\($0.id)|\($0.name)|\($0.detail)|\($0.ports)" }
+            .sorted().joined(separator: "\n")
+        if signature == builtServers && !serverItems.isEmpty { return }
+        builtServers = signature
+        serversStale = false
+
+        for entry in serverItems { menu.removeItem(entry.item) }
+        serverItems = []
+        var index = menu.index(of: footerStart)
+        func insert(_ view: NSView, group: String, isRow: Bool) {
+            view.frame.size = view.fittingSize
+            let item = viewItem(view)
+            menu.insertItem(item, at: index)
+            index += 1
+            serverItems.append((item, group, isRow))
+        }
+        if all.isEmpty {
+            insert(NSHostingView(rootView: ServersEmptyView()), group: "", isRow: false)
+        }
+        // Projects by name, then Docker, then temporary scripts. Servers by port.
+        let sections = Dictionary(grouping: all, by: \.group)
+            .map { ($0.key, $0.value.sorted { ($0.ports.first ?? 0, $0.name) < ($1.ports.first ?? 0, $1.name) }) }
+            .sorted { a, b in
+                (a.0.kind.rawValue, a.0.title.lowercased(), a.0.path) < (b.0.kind.rawValue, b.0.title.lowercased(), b.0.path)
+            }
+        for (group, list) in sections {
+            insert(NSHostingView(rootView: ServerGroupView(group: group, servers: list, model: servers)),
+                   group: group.key, isRow: false)
+            for server in list {
+                insert(NSHostingView(rootView: ServerRowView(server: server, model: servers)),
+                       group: group.key, isRow: true)
+            }
+        }
+        applyTab()
+    }
+
+    private func toggle(_ group: ServerGroup) {
+        if servers.expanded.contains(group.key) { servers.expanded.remove(group.key) }
+        else { servers.expanded.insert(group.key) }
+        applyTab()
+    }
+
+    /// Runs only on demand: when the Servers tab opens, on ↻, and after a kill. Nothing polls.
+    private func rescanServers() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let found = Servers.scan()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.processServers = found
+                self.rebuildServerItems()
+            }
+        }
+        refreshContainers()
+    }
+
+    /// Kept apart from the port scan, so a slow or paused Docker never holds up the list.
+    private func refreshContainers() {
+        guard !dockerBusy else { return }
+        dockerBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let found = Docker.scan()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.dockerBusy = false
+                self.containers = found
+                self.rebuildServerItems()
+            }
+        }
+    }
+
+    /// One server, or a whole group with Kill all. Processes get SIGTERM, then SIGKILL after
+    /// 5 s; containers get docker stop. The rows dim until then, and the list scans again.
+    private func kill(_ list: [Server]) {
+        for s in list { servers.stopping.insert(s.id) }
+        let done = DispatchGroup()
+        for s in list {
+            done.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                switch s.id {
+                case .process(let p):   Servers.terminate(p)
+                case .container(let c): Docker.stop(c)
+                }
+                done.leave()
+            }
+        }
+        done.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            for s in list { self.servers.stopping.remove(s.id) }
+            self.rescanServers()
+        }
+    }
+
     @objc private func openActivityMonitor() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor") else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
@@ -440,10 +616,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if menu === settingsMenu { fillSettings(menu) }
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === self.menu { menuOnScreen = true }
+    }
+
     func menuDidClose(_ menu: NSMenu) {
         guard menu === self.menu else { return }
         menuShown = false
+        menuOnScreen = false
         appsFrozen = false
+        servers.hovered = nil
         // Stops the scanning that only the menu needs, and drops its cached state.
         queue.async { [weak self] in
             guard let self else { return }

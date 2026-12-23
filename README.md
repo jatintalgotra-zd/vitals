@@ -8,14 +8,33 @@ with an SF Symbol. Up to three of CPU, Temperature, Memory, Network, Power and G
 can be shown (Settings in the menu). Each value sits in a fixed-width slot, so the
 item never changes width.
 
-Any click (left, right or Control) opens one native menu:
+Any click (left, right or Control) opens one native menu with two tabs, **System** and
+**Local Servers**, switched by a capsule control at the top. It opens on the tab you used
+last. Under the control, a title line shows the status (System) or the server count and a
+rescan button (Local Servers).
 
-- **Status and the bar's three values, explained.** CPU as a larger 2-minute graph
+The **System** tab:
+
+- **The bar's three values, explained.** CPU as a larger 2-minute graph
   with its average and peak, then temperature and memory.
 - **More Details ›**: GPU, fan, swap, network, power, free disk space, chip.
 - **Top Apps**, sorted by CPU or memory, each with its app icon. Each row's submenu
   shows the process count, memory and CPU, and a Force Quit button.
-- Open Activity Monitor, Settings ›, Quit Vitals.
+- Open Activity Monitor, Settings ›, Quit Vitals (on both tabs).
+
+The **Local Servers** tab lists the dev servers and containers listening on localhost:
+
+- Grouped by the git repository each server runs from; a worktree shows its own name.
+  Without git, the folder name. Containers started by compose join their project; the
+  rest are under Docker. Groups start closed; click one to open it.
+- Each server shows where in the project it runs, and its ports. Kill (on the row under
+  the pointer) stops it in one click: SIGTERM to it and everything it started, SIGKILL
+  after 5 s, or `docker stop` for a container. Kill all on an open group stops all of it.
+- It hides applications, macOS system processes, VS Code extensions and Claude Code
+  sessions. Servers started with `sudo` cannot be read.
+- Nothing polls. The list is scanned when the menu opens (1.8 ms, for the tab's count),
+  on ↻ and after a kill. Docker is asked in the background (about 0.1 s). While the
+  Local Servers tab is open, the app list is not scanned.
 
 The menu bar item is always monochrome, like the system items next to it. Inside the
 menu, colour appears only when macOS itself reports a problem: orange or red when
@@ -155,6 +174,8 @@ iconutil -c icns /tmp/Vitals.iconset -o Vitals.icns
 src/smc.c, CSensors.h   SMC access over the AppleSMC ioctl ABI
 src/Sensors.swift       all samplers
 src/Processes.swift     process list grouped by tree, and Force Quit
+src/Servers.swift       local dev servers: ports, project grouping, kill
+src/Docker.swift        containers with published ports, through the docker CLI
 src/UI.swift            menu bar drawing, metrics, alert rule
 src/Detail.swift        SwiftUI parts of the menu: summary, sort control, Force Quit card
 src/main.swift          app delegate, tiers, menu
@@ -169,8 +190,9 @@ mismatch fails silently, with every read returning nil.
 
 ## Usage
 
-- **Any click** — the menu: status, the bar's values explained, More Details, Top Apps
-  with Force Quit, Settings (menu bar metrics, Open at Login), Quit
+- **Any click** — the menu. System tab: status, the bar's values explained, More Details,
+  Top Apps with Force Quit. Local Servers tab: dev servers and containers with Kill.
+  Both: Settings (menu bar metrics, Open at Login), Quit
 
 ## Notes
 

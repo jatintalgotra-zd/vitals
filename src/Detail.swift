@@ -33,6 +33,29 @@ final class VitalsModel: ObservableObject {
     }
     /// The app rows are native menu items, so the delegate re-sorts them when this changes.
     var onSortChange: (() -> Void)?
+
+    /// The open tab. Remembered, so the menu opens where you left it: the menu bar already
+    /// gives the system glance.
+    @Published var tab = MenuTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .system {
+        didSet {
+            guard tab != oldValue else { return }
+            UserDefaults.standard.set(tab.rawValue, forKey: "tab")
+            onTabChange?()
+        }
+    }
+    var onTabChange: (() -> Void)?
+}
+
+enum MenuTab: String { case system, servers }
+
+/// The status of the Mac in a few words; the worst problem wins.
+func statusLine(_ s: Snapshot) -> (text: String, severity: Severity) {
+    let mem = s.memorySeverity, heat = s.heatSeverity
+    return mem == .critical ? ("Memory pressure is critical", .critical)
+        : heat == .critical ? ("Mac is very hot, slowing down", .critical)
+        : mem == .warning ? ("Memory pressure is high", .warning)
+        : heat == .warning ? ("Mac is hot, slowing down", .warning)
+        : ("Normal", .normal)
 }
 
 /// What one app row's Force Quit submenu shows. Changes when the row is given another app.
@@ -48,7 +71,7 @@ private let labelText = Color(nsColor: .labelColor)
 private func alertColor(_ s: Severity) -> Color? { s.color.map { Color(nsColor: $0) } }
 
 /// Width of the detail menu's custom rows; the native rows size to match it.
-let menuContentWidth: CGFloat = 300
+let menuContentWidth: CGFloat = 340
 /// Left and right inset of custom rows, measured against the native items on screen: their
 /// text starts 16 pt in, and their submenu arrows and shortcuts end about 18 pt from the edge.
 let menuInset: CGFloat = 16
@@ -62,7 +85,6 @@ struct SummaryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header.frame(height: 24)
             row("cpu", "CPU", value: "\(Int(s.cpu.rounded()))%")
             TrendGraph(history: model.history)
                 .frame(height: 38)
@@ -86,30 +108,6 @@ struct SummaryView: View {
         .padding(.trailing, menuTrailingInset)
         .padding(.top, 4)
         .frame(width: menuContentWidth, alignment: .leading)
-    }
-
-    /// The status of the Mac in a few words; the worst problem wins.
-    private var header: some View {
-        let mem = s.memorySeverity, heat = s.heatSeverity
-        let (text, sev): (String, Severity) =
-            mem == .critical ? ("Memory pressure is critical", .critical)
-            : heat == .critical ? ("Mac is very hot, slowing down", .critical)
-            : mem == .warning ? ("Memory pressure is high", .warning)
-            : heat == .warning ? ("Mac is hot, slowing down", .warning)
-            : ("Normal", .normal)
-        return HStack(spacing: 5) {
-            Text("Vitals").font(.system(size: 13, weight: .bold)).foregroundColor(labelText)
-            Spacer()
-            if let c = alertColor(sev) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
-                Text(text).fontWeight(.medium)
-                    .foregroundColor(c)
-            } else {
-                Text(text).foregroundColor(secondaryText)
-            }
-        }
-        .foregroundColor(alertColor(sev) ?? labelText)
-        .font(.system(size: 13))
     }
 
     private var trendSummary: String {
@@ -300,5 +298,255 @@ struct MetricTogglesView: View {
         .accessibilityLabel(m.title)
         .accessibilityValue(on ? "shown in menu bar" : "hidden")
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+// MARK: - Tabs
+
+/// The top of the menu: a centered capsule control, System | Local Servers, and under it a
+/// title line for the open tab with what that tab needs at the right: the status on System,
+/// the count and a rescan button on Local Servers.
+struct TabBarView: View {
+    @ObservedObject var model: VitalsModel
+    @ObservedObject var servers: ServersModel
+
+    var body: some View {
+        let status = statusLine(model.snap)
+        VStack(spacing: 6) {
+            HStack(spacing: 0) {
+                // A problem stays visible from the other tab as a dot on System.
+                segment("System", .system, dot: model.tab == .servers ? alertColor(status.severity) : nil)
+                segment("Local Servers", .servers, dot: nil)
+            }
+            .padding(2)
+            .background(Capsule().fill(labelText.opacity(0.09)))
+            .padding(.top, 8)
+
+            HStack(spacing: 6) {
+                Text(model.tab == .system ? "Vitals" : "Local Servers")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(labelText)
+                Spacer(minLength: 8)
+                if model.tab == .system {
+                    if let c = alertColor(status.severity) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundColor(c)
+                        Text(status.text).fontWeight(.medium).foregroundColor(c)
+                    } else {
+                        Text(status.text).foregroundColor(secondaryText)
+                    }
+                } else {
+                    if servers.count > 0 {
+                        Text("\(servers.count) running").foregroundColor(secondaryText)
+                    }
+                    Button { servers.refresh?() } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(secondaryText)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Scan again")
+                }
+            }
+            .font(.system(size: 13))
+            .lineLimit(1)
+            .frame(height: 24)
+            .padding(.leading, menuInset)
+            .padding(.trailing, menuTrailingInset - 3)
+        }
+        .frame(width: menuContentWidth)
+        .padding(.bottom, 2)
+    }
+
+    private func segment(_ title: String, _ t: MenuTab, dot: Color?) -> some View {
+        let on = model.tab == t
+        return HStack(spacing: 5) {
+            Text(title)
+            if let dot { Circle().fill(dot).frame(width: 6, height: 6) }
+        }
+        .font(.system(size: 12.5, weight: .medium))
+        .foregroundColor(on ? labelText : secondaryText)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(on ? labelText.opacity(0.2) : Color.clear))
+        .contentShape(Capsule())
+        .onTapGesture { model.tab = t }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+// MARK: - Servers tab
+
+/// What the Servers tab shows. The rows are separate menu items; this holds the state they share.
+final class ServersModel: ObservableObject {
+    @Published var count = 0
+    @Published var expanded: Set<String> = []
+    @Published var hovered: String?          // a group key, or a server's row key
+    @Published var stopping: Set<Server.ID> = []
+    var refresh: (() -> Void)?
+    var toggle: ((ServerGroup) -> Void)?
+    var kill: (([Server]) -> Void)?
+}
+
+extension Server {
+    /// A string key for hover state, shared by processes and containers.
+    var rowKey: String {
+        switch id {
+        case .process(let p):   return "p\(p.pid).\(p.start)"
+        case .container(let c): return "c" + c
+        }
+    }
+}
+
+/// One group: chevron, kind icon, name, where it is, and the count. Click to open or close.
+/// When open and under the pointer, the count becomes "Kill all".
+struct ServerGroupView: View {
+    let group: ServerGroup
+    let servers: [Server]
+    @ObservedObject var model: ServersModel
+
+    var body: some View {
+        let open = model.expanded.contains(group.key)
+        let hovered = model.hovered == group.key
+        HStack(spacing: 7) {
+            Image(systemName: open ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(secondaryText)
+                .frame(width: 10)
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .foregroundColor(secondaryText)
+                .frame(width: 18)
+            Text(group.title).fontWeight(.semibold).layoutPriority(1)
+            Text(subtitle).font(.system(size: 12)).foregroundColor(secondaryText).truncationMode(.middle)
+            Spacer(minLength: 6)
+            if open && hovered {
+                Button { model.kill?(servers) } label: {
+                    Text("Kill all").font(.system(size: 11.5, weight: .semibold)).foregroundColor(Color(nsColor: .systemRed))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text("\(servers.count)").font(.system(size: 12.5)).monospacedDigit().foregroundColor(secondaryText)
+            }
+        }
+        .font(.system(size: 13))
+        .lineLimit(1)
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(labelText.opacity(hovered ? 0.08 : 0)))
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { model.hovered = group.key } else if model.hovered == group.key { model.hovered = nil }
+        }
+        .onTapGesture { model.toggle?(group) }
+        .padding(.horizontal, 5)
+        .frame(width: menuContentWidth)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(open ? "open" : "closed")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var icon: String {
+        switch group.kind {
+        case .docker:    return "shippingbox"
+        case .temporary: return "hourglass"
+        case .project:   return group.isWorktree ? "arrow.triangle.branch" : "folder"
+        }
+    }
+
+    /// A worktree shows its own name next to the branch icon; a project shows its path.
+    private var subtitle: String {
+        if group.kind == .docker { return "containers" }
+        return group.isWorktree ? String(group.subtitle.dropFirst("worktree ".count)) : group.subtitle
+    }
+}
+
+/// One server: name, where in the project it runs, its ports, and Kill. At rest the Kill
+/// slot shows a faint ×; the red Kill appears on the row under the pointer. One click stops it.
+struct ServerRowView: View {
+    let server: Server
+    @ObservedObject var model: ServersModel
+
+    var body: some View {
+        let key = server.rowKey
+        let hovered = model.hovered == key
+        let stopping = model.stopping.contains(server.id)
+        HStack(spacing: 8) {
+            (Text(server.name)
+                + Text(server.detail.isEmpty ? "" : "  " + server.detail).font(.system(size: 12)).foregroundColor(secondaryText))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 6)
+            HStack(spacing: 4) {
+                ForEach(chips, id: \.self) { chip in
+                    Text(chip)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundColor(secondaryText)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(labelText.opacity(0.07)))
+                }
+            }
+            .fixedSize()
+            Group {
+                if stopping {
+                    ProgressView().controlSize(.mini)
+                } else if hovered {
+                    Button { model.kill?([server]) } label: {
+                        Text("Kill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color(nsColor: .systemRed)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Kill \(server.name)")
+                } else {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                        .foregroundColor(Color(nsColor: .tertiaryLabelColor))
+                }
+            }
+            .frame(width: 40, alignment: .trailing)
+        }
+        .font(.system(size: 13))
+        .padding(.leading, 38)
+        .padding(.trailing, 8)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(labelText.opacity(hovered ? 0.08 : 0)))
+        .opacity(stopping ? 0.45 : 1)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { model.hovered = key } else if model.hovered == key { model.hovered = nil }
+        }
+        .help(server.tooltip)
+        .padding(.horizontal, 5)
+        .frame(width: menuContentWidth)
+    }
+
+    /// At most three ports, then "+N".
+    private var chips: [String] {
+        let shown = server.ports.prefix(3).map(String.init)
+        return server.ports.count > 3 ? shown + ["+\(server.ports.count - 3)"] : shown
+    }
+}
+
+struct ServersEmptyView: View {
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "folder").font(.system(size: 20)).foregroundColor(Color(nsColor: .tertiaryLabelColor))
+                .padding(.bottom, 4)
+            Text("No local servers running")
+            Text("Servers your projects start on a port show up here.")
+                .font(.system(size: 12)).foregroundColor(secondaryText)
+        }
+        .font(.system(size: 13))
+        .frame(width: menuContentWidth)
+        .padding(.vertical, 18)
     }
 }
