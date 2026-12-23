@@ -62,7 +62,7 @@ print("\n-- processes")
 let groups = p.scan()
 check("groups", Double(groups.count), 1, Double(Processes.rows * 2))
 check("top memory", Double(groups.first?.memory ?? 0) / 1_048_576, 1, 1_048_576, " MB")
-check("top cpu", groups.first?.cpu ?? -1, 0, 100, "%")     // share of the whole Mac
+check("top cpu", groups.first?.cpu ?? -1, 0, 100 * Double(cpus), "%")     // % of one core
 for g in groups {
     let cpu = g.cpu.map { String(format: "%5.0f%%", $0) } ?? "    —"
     let mem = String(format: "%7.0f MB", Double(g.memory) / 1_048_576)

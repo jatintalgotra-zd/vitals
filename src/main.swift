@@ -233,6 +233,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menuShown = true
         appsFrozen = false
         updateMenu(s, h, g)
+        // The scan above only sets a CPU baseline. Measure against it after 1 s rather than
+        // the usual 2 s, so the CPU values are there almost at once.
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.detailOpen, self.scanApps else { return }
+            self.readDetail()
+            self.publish()
+        }
         if let v = summaryView { v.frame.size = v.fittingSize }
         // The port scan is 1.8 ms, so it runs on every open: the Servers tab shows its count.
         // Docker is a separate program (~0.1 s), so it answers in the background.

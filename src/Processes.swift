@@ -16,7 +16,7 @@ struct ProcGroup: Identifiable {
     let command: String     // full command line, for the tooltip
     let count: Int
     let memory: UInt64      // physical footprint in bytes, the figure Activity Monitor shows
-    let cpu: Double?        // share of the whole Mac, 0-100; nil until a second scan gives a baseline
+    let cpu: Double?        // % of one core, so 200% is two full cores; nil until a second scan gives a baseline
     let killable: Bool
 }
 
@@ -55,7 +55,6 @@ final class Processes {
     static let rows = 7
 
     private let me = getpid()
-    private let cores = Double(max(sysctlInt("hw.logicalcpu"), 1))
     private var paths: [ProcID: String] = [:]
     private var responsible: [ProcID: pid_t] = [:]
     private var apps: [ProcID: AppInfo?] = [:]
@@ -180,8 +179,7 @@ final class Processes {
                 command: command,
                 count: a.ids.count,
                 memory: a.memory,
-                // Per-core % divided by the core count: the same scale as the CPU row.
-                cpu: elapsed > 0 ? Double(a.cpu) / elapsed * 100 / cores : nil,
+                cpu: elapsed > 0 ? Double(a.cpu) / elapsed * 100 : nil,
                 killable: killable.contains(rootPid))
         }
 
@@ -206,14 +204,15 @@ final class Processes {
         }
     }
 
-    /// Drops the cached lookups when the detail menu closes. The CPU baseline is kept, so
-    /// the next open shows CPU values at once, averaged since the menu was last open,
-    /// instead of "—" until a second scan.
+    /// Drops all cached state when the detail menu closes, the CPU baseline included: a
+    /// baseline from the last open would make the first values an average over minutes.
     func reset() {
         paths = [:]
         responsible = [:]
         commands = [:]
         apps = [:]
+        prevCPU = [:]
+        prevAt = 0
         members = [:]
     }
 
