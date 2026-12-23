@@ -1,152 +1,200 @@
-# Vitals
+<p align="center">
+  <img src="docs/images/icon.png" width="96" alt="Vitals icon">
+</p>
 
-A lightweight macOS menu bar widget for live hardware vitals, and for finding
-and stopping the process that is eating the machine.
+<h1 align="center">Vitals</h1>
 
-The bar shows a 2-minute CPU graph, the CPU temperature and memory use, each labelled
-with an SF Symbol. Up to three of CPU, Temperature, Memory, Network, Power and GPU
-can be shown (Settings in the menu). Each value sits in a fixed-width slot, so the
-item never changes width.
+<p align="center">
+  A lightweight macOS menu bar app that shows how your Mac is doing, and stops what is
+  slowing it down: heavy apps, runaway command-line jobs and local dev servers.
+</p>
 
-Any click (left, right or Control) opens one native menu with two tabs, **System** and
-**Local Servers**, switched by a capsule control at the top. It opens on the tab you used
-last. Under the control, a title line shows the status (System) or the server count and a
-rescan button (Local Servers).
+<p align="center">
+  <img src="docs/images/system.png" width="420" alt="The Vitals menu, System tab: status, a 2-minute CPU graph, temperature, memory, and the top apps by CPU">
+  <img src="docs/images/servers.png" width="420" alt="The Vitals menu, Local Servers tab: dev servers grouped by project and worktree, with ports and a Kill button">
+</p>
 
-The **System** tab:
+<p align="center"><sub>Pictures from the design mockup, with sample data.</sub></p>
 
-- **The bar's three values, explained.** CPU as a larger 2-minute graph
-  with its average and peak, then temperature and memory.
-- **More Details ›**: GPU, fan, swap, network, power, free disk space, chip.
-- **Top Apps**, sorted by CPU or memory, each with its app icon. Each row's submenu
-  shows the process count, memory and CPU, and a Force Quit button.
-- Open Activity Monitor, Settings ›, Quit Vitals (on both tabs).
+## Features
 
-The **Local Servers** tab lists the dev servers and containers listening on localhost:
+**Menu bar**
 
-- Grouped by the git repository each server runs from; a worktree shows its own name.
-  Without git, the folder name. Containers started by compose join their project; the
-  rest are under Docker. Groups start closed; click one to open it.
-- Each server shows where in the project it runs, and its ports. Kill (on the row under
-  the pointer) stops it in one click: SIGTERM to it and everything it started, SIGKILL
-  after 5 s, or `docker stop` for a container. Kill all on an open group stops all of it.
-- It hides applications, macOS system processes, VS Code extensions and Claude Code
-  sessions. Servers started with `sudo` cannot be read.
-- Nothing polls. The list is scanned when the menu opens (1.8 ms, for the tab's count),
-  on ↻ and after a kill. Docker is asked in the background (about 0.1 s). While the
-  Local Servers tab is open, the app list is not scanned.
+- A 2-minute CPU graph, the CPU temperature and memory use. Sustained load shows as a
+  shape; one spike does not hide it.
+- Choose up to three of CPU, Temperature, Memory, Network, Power and GPU.
+- Always monochrome, like the system items next to it, and a fixed width, so it never
+  pushes the other menu bar items around.
 
-The menu bar item is always monochrome, like the system items next to it. Inside the
-menu, colour appears only when macOS itself reports a problem: orange or red when
-memory pressure is at warning or critical, or when the thermal state is serious or
-critical. A fixed °C limit would fire under normal load on Apple Silicon.
+<p><img src="docs/images/bar.png" width="460" alt="The Vitals menu bar item on a dark and on a light menu bar"></p>
 
-## Design
+**System tab**
 
-The pictures come from the design mockup and show sample data.
+- A status line: "Normal", or the problem macOS itself reports (memory pressure, heat).
+- CPU as a larger 2-minute graph with its average and peak, then temperature and memory.
+- **More Details**: GPU, fan, swap, network, power, free disk space, chip.
+- **Top Apps** by CPU or memory, with app icons. A process tree is one row, so
+  `go test ./...` is the go command, its compile steps and its test binaries together.
+  Each row opens a card with the process count, memory, CPU and a **Force Quit** button.
 
-<img src="docs/images/menu.png" width="720" alt="The Vitals menu open from the menu bar: status, a 2-minute CPU graph, temperature, memory, More Details, Top Apps with Docker's Force Quit submenu open, and the footer">
+**Local Servers tab**
 
-The menu bar item, always monochrome. Normal, with memory pressure at warning (the bar stays the same; the menu shows the warning), and on a light menu bar:
+- Every dev server listening on a TCP port, and every Docker container with a published
+  port, grouped by the git repository, worktree or folder it runs from.
+- Groups start closed; open the ones you want. Each server shows where in the project it
+  runs and its ports.
+- **Kill** stops a server in one click, **Kill all** stops a whole group, ↻ scans again.
 
-<img src="docs/images/bar.png" width="540" alt="The menu bar item in three states: normal, memory pressure warning, and light menu bar">
+<p align="center">
+  <img src="docs/images/forcequit.png" width="560" alt="A Top Apps row with its Force Quit card open">
+</p>
 
-| Memory pressure warning | Light mode |
+| When memory pressure is high | Light mode |
 |---|---|
-| <img src="docs/images/warning.png" width="380" alt="The menu with the header saying Memory pressure is high, and the memory row in orange"> | <img src="docs/images/light.png" width="380" alt="The menu in light mode"> |
+| <img src="docs/images/warning.png" width="380" alt="The System tab with the status Memory pressure is high, in orange"> | <img src="docs/images/light.png" width="380" alt="The System tab in light mode"> |
 
-| More Details | Settings |
-|---|---|
-| <img src="docs/images/details.png" width="380" alt="The More Details submenu: GPU, fan, swap used, network, power, disk free, chip"> | <img src="docs/images/settings.png" width="380" alt="The Settings submenu: up to three menu bar metrics, and Open at Login"> |
+## Install
 
-## Processes
+**Requirements:** macOS 13 or later on Apple Silicon, and the Command Line Tools
+(`xcode-select --install`). Xcode is not needed.
 
-macOS Force Quit lists only apps. A `go test` or a build that takes the machine
-down is not an app, so the only way out was to quit apps that were fine. The
-menu lists processes instead, grouped by tree, so a `go test ./...` is one row:
-the go command, its compile steps and each test binary, with their memory and CPU
-summed. Killing only `go` would leave the test binary running, so Force Quit stops
-the whole group: SIGTERM, then SIGKILL 2 s later to anything still alive.
+There is no prebuilt download yet. Build and install from source:
 
-- A process started from a shell heads its own group, so a run from a terminal is
-  not folded into the terminal app.
-- An app's own helpers stay with it (Chrome is one row), but anything else it
-  launched, such as a test run from an IDE, is a separate row.
-- A service launchd starts on an app's behalf counts under that app, using the
+```sh
+git clone https://github.com/jatintalgotra-zd/vitals.git
+cd vitals
+./build.sh --install     # builds, copies to /Applications, and starts Vitals
+```
+
+To start Vitals when you log in: Settings › Open at Login, in its menu.
+
+**Uninstall:** Quit Vitals from its menu, delete `/Applications/Vitals.app`, and remove its
+settings with `defaults delete dev.zop.vitals`.
+
+## Usage
+
+- **Click the menu bar item** (left, right or Control-click) to open the menu. It opens on
+  the tab you used last.
+- **System | Local Servers** at the top switches tabs. Settings and Quit are on both.
+- **Settings ›** chooses the menu bar metrics (up to three) and Open at Login. The menu
+  stays open while you change them.
+
+## How it works
+
+**Top Apps.** One scan reads every process of your user through `libproc` (about 2 ms).
+Processes are grouped into trees:
+
+- A process started from a shell heads its own group, so a run from a terminal is not
+  folded into the terminal app.
+- An app's own helpers stay with it: Chrome is one row.
+- A service that launchd starts on an app's behalf counts under that app, using the
   process macOS holds responsible for it. Docker's virtual machine is part of Docker.
-- CPU is a share of the whole Mac, the same scale as the CPU row above the list.
-- The list keeps its order while the pointer is on it, so a row never changes under
-  the pointer between opening its submenu and pressing Force Quit.
-- Memory is the physical footprint, the same figure Activity Monitor shows.
-- Force Quit is in each row's submenu, which names the app first. Each signal checks
-  the process start time, so a reused pid is never hit. Vitals itself and
-  `loginwindow` have no Force Quit.
-- Only your own processes are listed. Root and system processes cannot be read
-  without privileges, and could not be signalled anyway.
+- Memory is the physical footprint, the figure Activity Monitor shows. CPU is % of one
+  core, as in Activity Monitor: 200% means two full cores.
+- The list keeps its order while the pointer is on it, so a row never changes under the
+  pointer.
 
-One scan reads every process (~2 ms), so it runs only while the menu is open.
+**Force Quit and Kill.** Both send SIGTERM to the process and everything it started, then
+SIGKILL to whatever is still alive (after 2 s for apps, 5 s for servers). A container gets
+`docker stop`. Each signal first checks the process start time, so a reused pid is never
+hit. Vitals itself and `loginwindow` cannot be stopped.
 
-Menu bar only: no Dock icon, no windows, no background daemon.
+**Local Servers.** A server is any process of yours with a listening TCP socket, read from
+the kernel; nothing runs `lsof`. Then:
 
-## Why
+- It is grouped by the git repository of its working folder. In a worktree, the group
+  shows the worktree's name. Without git, the folder name is used.
+- Containers come from `docker ps`. One started by compose joins its project; the rest are
+  under Docker.
+- Names are shortened: `node …/.bin/astro dev --port 4321` is `astro dev`.
+- A forked worker that shares its parent's socket is shown once, under the parent.
+- Applications, macOS system processes, VS Code extensions and Claude Code sessions are
+  left out.
 
-Existing vitals apps are heavy enough to distort the numbers they report. This
-one is built around measured cost rather than feel.
+**Alerts.** Colour appears only inside the menu, and only when macOS itself reports a
+problem: orange at memory pressure "warning" or thermal state "serious", red at
+"critical". There is no fixed °C limit, because Apple Silicon runs hot under normal load.
 
-| | CPU (one core) | Memory |
+## Performance
+
+Vitals is built around measured cost. The status item redraw costs more than reading the
+sensors, so the bar redraws every 2 s, and only when a value it shows has changed.
+
+Each source is read only while something shows it, on a tier set by its cost (measured
+one by one on an M4):
+
+| What | When | Cost |
 |---|---|---|
-| Empty menu bar app (control) | 0.01% | 25 MB |
-| Vitals @ 5s refresh | 0.25% | 24 MB |
-| **Vitals @ 2s refresh (default)** | **0.51%** | **24 MB** |
-| Vitals @ 1s refresh | 0.80% | 24 MB |
+| CPU load, memory, pressure, thermal state | every 2 s | ~30 µs |
+| Temperature, power | every 5 s, if in the bar | ~680 µs |
+| GPU | every 30 s, if in the bar | ~2.5 ms |
+| Temperature, power, fan, GPU, processes | every 2 s while the System tab is open | ~3 ms |
+| Listening ports | each time the menu opens, and on ↻ | ~2 ms |
+| Docker containers | the same, in the background | ~0.1 s |
+| Free disk space | each time the menu opens | ~6 ms |
 
-Memory rises to ~38 MB once the menu has been opened, and stays there.
+Nothing polls for servers, and while the Local Servers tab is open, the app list is not
+scanned. Sampling runs at utility priority, so it lands on efficiency cores. Timers allow
+the OS to combine wakeups, and sampling stops while the Mac sleeps.
 
-## Design
+The cost of the whole app depends on how busy the Mac is: when CPU use moves, the graph
+changes and the bar redraws. To measure it, close other heavy apps, keep the menu closed,
+and read Vitals' CPU time over a few minutes:
 
-Cost is dominated by the AppKit status item redraw, **not** by reading sensors —
-sampling with the UI update disabled measures 0.20%. Refresh rate is therefore
-the main lever. It is fixed at 2 s, the measured sweet spot; the bar's graph is
-60 samples, so it covers 2 minutes.
+```sh
+pid=$(pgrep -f Vitals.app/Contents/MacOS/Vitals)
+ps -o time= -p $pid; sleep 300; ps -o time= -p $pid    # CPU seconds used in 5 minutes
+```
 
-Sensor reads are tiered by measured cost, and each source is read only while
-something shows it:
+## Privacy and permissions
 
-| Tier | Interval | Sources | Cost per sample |
-|---|---|---|---|
-| fast | 2 s | CPU load, memory, pressure, thermal state; network if in the bar | ~30 µs |
-| medium | 5 s | temperature, power — if in the bar | ~680 µs |
-| slow | 30 s | GPU — if in the bar | ~2.5 ms |
-| menu | 2 s, while open | temperature, power, fan, GPU, network, processes | ~3 ms |
-| menu open | once per open | free disk space | ~5.8 ms |
+- Everything is read on your Mac, through Mach, IOKit, SMC and `libproc`. Vitals sends
+  nothing anywhere and has no telemetry.
+- The only program it starts is the `docker` command-line tool, to list and stop
+  containers, and only if it is installed.
+- It needs no special permissions and never asks for your password. It can see and stop
+  only your own processes; root processes are out of reach, by design.
+- Temperature, power and fan come from undocumented SMC keys, and app attribution from a
+  private but stable kernel call. Other tools in this category do the same. It rules out
+  the Mac App Store, and a major macOS release can move a key.
 
-Everything is read in-process through Mach, IOKit and SMC. Nothing shells out to
-`powermetrics`, `top` or `ps`, and nothing needs `sudo`.
+## FAQ
 
-Sampling runs on a `.utility` background queue, so it lands on efficiency cores.
-The menu bar is redrawn only when a value that is actually visible has changed.
-Timers carry generous leeway so the OS can coalesce wakeups, and sampling
-suspends on sleep and resumes on wake.
+**My server is not in Local Servers.** Servers started with `sudo` cannot be read by a
+normal user. Anything that runs from an `.app` bundle or a macOS system folder is left
+out, as are VS Code extensions and Claude Code sessions.
 
-## Build
+**A container is under Docker, not under its project.** Only compose records the folder
+a container was started from. A container started with `docker run` has no project to
+join.
 
-Requires the Command Line Tools. No Xcode project, and no SwiftPM — the
-`libPackageDescription.dylib` shipped with CLT does not match its own compiler,
-so the build drives `clang` and `swiftc` directly.
+**A server came back after Kill.** A supervisor started it again: nodemon, pm2,
+`brew services`, a launchd job with KeepAlive, or a compose restart policy.
+
+**Memory pressure is high, but memory use looks fine.** Pressure measures how hard macOS
+works to find free memory (compressing, swapping), not how full RAM is. A Docker VM or
+many open tabs can push it up at 70% use. The Top Apps list, sorted by Memory, shows
+what holds it.
+
+**Why does the menu bar item never change colour?** On purpose: it stays as calm as the
+system items around it. Alerts show inside the menu.
+
+**Does it work on Intel Macs?** No. The build targets Apple Silicon, and the temperature
+keys are Apple Silicon keys.
+
+## Development
+
+The build drives `clang` and `swiftc` directly: no Xcode project, and no SwiftPM, because
+the `libPackageDescription.dylib` in the Command Line Tools does not match their compiler.
 
 ```sh
 ./build.sh             # build into .build/
-./build.sh --install   # build, install to /Applications, restart the app
+./build.sh --install   # build, install to /Applications, restart Vitals
 ```
 
-`--install` quits the running copy first. Replacing the bundle under a live
-process leaves it running the old code until it restarts anyway.
-
-## Checking it works
-
-There is no unit test suite. The thing that actually breaks is a sensor path, when
-Apple moves a key or changes a unit, and that only shows up against real hardware.
-So there is a range check over every sampler instead:
+There is no unit test suite. What breaks is a sensor path, when Apple moves a key or
+changes a unit, and that only shows on real hardware. So there is a range check over
+every sampler instead, which exits non-zero if a reading is out of range:
 
 ```sh
 clang -O2 -c src/smc.c -o /tmp/smc.o -Isrc
@@ -155,49 +203,22 @@ swiftc -O -swift-version 5 -import-objc-header src/Bridging.h \
     -framework IOKit -framework AppKit -o /tmp/sanity && /tmp/sanity
 ```
 
-It exits non-zero if any reading falls outside a plausible range.
-
-## Icon
-
-`tools/make-icon.swift` draws the icon at all ten sizes macOS wants. `Vitals.icns`
-is committed, so a normal build does not regenerate it:
-
-```sh
-swiftc -O tools/make-icon.swift -o /tmp/gen
-/tmp/gen /tmp/Vitals.iconset
-iconutil -c icns /tmp/Vitals.iconset -o Vitals.icns
-```
-
-## Layout
+**Layout**
 
 ```
-src/smc.c, CSensors.h   SMC access over the AppleSMC ioctl ABI
+src/smc.c, CSensors.h   SMC access over the AppleSMC ioctl ABI (in C: Swift does not
+                        reproduce the struct layout, and the mismatch fails silently)
 src/Sensors.swift       all samplers
-src/Processes.swift     process list grouped by tree, and Force Quit
-src/Servers.swift       local dev servers: ports, project grouping, kill
+src/Processes.swift     process tree grouping, app attribution, Force Quit
+src/Servers.swift       local dev servers: listening ports, project grouping, kill
 src/Docker.swift        containers with published ports, through the docker CLI
 src/UI.swift            menu bar drawing, metrics, alert rule
-src/Detail.swift        SwiftUI parts of the menu: summary, sort control, Force Quit card
-src/main.swift          app delegate, tiers, menu
+src/Detail.swift        SwiftUI parts of the menu: tabs, summary, server rows, cards
+src/main.swift          app delegate, sampling tiers, the menu
 build.sh                clang + swiftc -> .build/Vitals.app
 tools/make-icon.swift   draws Vitals.icns
 tools/sanity/           range check over every sampler
 ```
 
-The SMC ioctl struct is written in C deliberately. Swift does not reproduce its
-layout — a hand-rolled Swift version comes out 76 bytes against C's 80, and the
-mismatch fails silently, with every read returning nil.
-
-## Usage
-
-- **Any click** — the menu. System tab: status, the bar's values explained, More Details,
-  Top Apps with Force Quit. Local Servers tab: dev servers and containers with Kill.
-  Both: Settings (menu bar metrics, Open at Login), Quit
-
-## Notes
-
-Temperature and power come from undocumented SMC keys and the private
-`IOHIDEventSystemClient` API. Both are what every tool in this category uses and
-neither needs entitlements, but they rule out the Mac App Store and may shift
-between major macOS releases. Missing sensors degrade to hidden rather than
-crashing.
+`tools/make-icon.swift` draws the icon at the ten sizes macOS wants. `Vitals.icns` is
+committed, so a normal build does not regenerate it.
