@@ -14,7 +14,7 @@ struct Snapshot {
     var gpu = 0.0                 // %
     var watts = 0.0               // whole-system draw
     var netDown = 0.0, netUp = 0.0     // bytes per second
-    var diskFreeGB = 0.0          // read once per detail menu open
+    var diskFreeGB = 0.0, diskTotalGB = 0.0
 }
 
 func sysctlInt(_ name: String) -> Int {
@@ -147,13 +147,14 @@ final class Sensors {
         return v
     }
 
-    // MARK: slow — GPU at 30 s; disk only when the detail menu opens
+    // MARK: slow — GPU at 30 s; disk at 30 s if in the bar, else only when the menu opens
 
-    /// ~5.8 ms, so it is read once per detail menu open and never on a timer.
-    func diskFreeGB() -> Double {
-        guard let vals = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-              let free = vals.volumeAvailableCapacityForImportantUsage else { return 0 }
-        return Double(free) / 1e9      // decimal GB, as Finder shows disk space
+    /// ~5.8 ms, the costliest read here. Decimal GB, as Finder shows disk space.
+    func disk() -> (freeGB: Double, totalGB: Double) {
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]
+        guard let vals = try? URL(fileURLWithPath: "/").resourceValues(forKeys: keys),
+              let free = vals.volumeAvailableCapacityForImportantUsage, let total = vals.volumeTotalCapacity else { return (0, 0) }
+        return (Double(free) / 1e9, Double(total) / 1e9)
     }
 
     func gpuUsage() -> Double {

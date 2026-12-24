@@ -22,7 +22,9 @@
 
 - A 2-minute CPU graph, the CPU temperature and memory use. Sustained load shows as a
   shape; one spike does not hide it.
-- Choose up to three of CPU, Temperature, Memory, Network, Power and GPU.
+- Choose up to three of CPU, Temperature, Memory, Disk (free space), Network, Power and GPU.
+- Show CPU as the graph, as a percentage, or as both.
+- Optionally stays on screen in full screen, where macOS hides the menu bar.
 - Always monochrome, like the system items next to it, and a fixed width, so it never
   pushes the other menu bar items around.
 
@@ -44,6 +46,14 @@
 - Groups start closed; open the ones you want. Each server shows where in the project it
   runs and its ports.
 - **Kill** stops a server in one click, **Kill all** stops a whole group, ↻ scans again.
+
+**Disk tab**
+
+- Free space, and the largest things that can be cleared: tool caches (Go, npm, Homebrew,
+  Xcode and others), app caches, and Docker images nothing uses.
+- **Clear** empties one, after asking again on the row. It deletes for good, not to the
+  Trash. Folders in `~/.cache` that Vitals does not know have no Clear button, since some
+  tools keep logins there. Click any row to see it in Finder.
 
 <p align="center">
   <img src="docs/images/forcequit.png" width="560" alt="A Top Apps row with its Force Quit card open">
@@ -75,9 +85,13 @@ settings with `defaults delete dev.zop.vitals`.
 
 - **Click the menu bar item** (left, right or Control-click) to open the menu. It opens on
   the tab you used last.
-- **System | Local Servers** at the top switches tabs. Settings and Quit are on both.
-- **Settings ›** chooses the menu bar metrics (up to three) and Open at Login. The menu
-  stays open while you change them.
+- **System | Local Servers | Disk** at the top switches tabs. Settings and Quit are on all.
+- **Settings ›** chooses the menu bar metrics (up to three), how CPU is shown (graph,
+  percentage or both), Always Show in Full Screen and Open at Login. The menu stays open
+  while you change the metrics and the CPU display.
+- **Always Show in Full Screen** (off by default) keeps the readings on screen while a
+  full-screen app hides the menu bar, in the same place as the menu bar item: beside the
+  notch, or over the top of the app on a screen without one. Click them to open the menu.
 
 ## How it works
 
@@ -131,7 +145,12 @@ one by one on an M4):
 | Temperature, power, fan, GPU, processes | every 2 s while the System tab is open | ~3 ms |
 | Listening ports | each time the menu opens, and on ↻ | ~2 ms |
 | Docker containers | the same, in the background | ~0.1 s |
-| Free disk space | each time the menu opens | ~6 ms |
+| Free disk space | each time the menu opens, and every 30 s if in the bar | ~6 ms |
+| Sizes of caches | while the Disk tab is open, at most once an hour, and on ↻ | seconds |
+
+The Disk tab's scan is the one costly read: about 7 s of CPU time for 60 GB of caches, on
+one thread. It never runs in the background: leaving the tab or closing the menu stops it.
+Clearing, once confirmed, does finish after the menu closes.
 
 Nothing polls for servers, and while the Local Servers tab is open, the app list is not
 scanned. Sampling runs at utility priority, so it lands on efficiency cores. Timers allow
@@ -151,11 +170,11 @@ ps -o time= -p $pid; sleep 300; ps -o time= -p $pid    # CPU seconds used in 5 m
 - Everything is read on your Mac, through Mach, IOKit, SMC and `libproc`. Vitals sends
   nothing anywhere and has no telemetry.
 - The only program it starts is the `docker` command-line tool, to list and stop
-  containers, and only if it is installed.
+  containers and to measure and remove unused images, and only if it is installed.
 - It needs no special permissions and never asks for your password. It can see and stop
   only your own processes; root processes are out of reach, by design.
-- Temperature, power and fan come from undocumented SMC keys, and app attribution from a
-  private but stable kernel call. Other tools in this category do the same. It rules out
+- Temperature, power and fan come from undocumented SMC keys, and app attribution and the
+  full-screen check from private but stable system calls. Other tools in this category do the same. It rules out
   the Mac App Store, and a major macOS release can move a key.
 
 ## FAQ
@@ -213,7 +232,10 @@ src/Processes.swift     process tree grouping, app attribution, Force Quit
 src/Servers.swift       local dev servers: listening ports, project grouping, kill
 src/Docker.swift        containers with published ports, through the docker CLI
 src/UI.swift            menu bar drawing, metrics, alert rule
-src/Detail.swift        SwiftUI parts of the menu: tabs, summary, server rows, cards
+src/FullScreen.swift    the copy of the bar shown in full screen
+src/disk.c              fast folder sizes, many files per system call
+src/Disk.swift          what can be cleared, and the scan that measures it
+src/Detail.swift        SwiftUI parts of the menu: tabs, summary, server and disk rows, cards
 src/main.swift          app delegate, sampling tiers, the menu
 build.sh                clang + swiftc -> .build/Vitals.app
 tools/make-icon.swift   draws Vitals.icns

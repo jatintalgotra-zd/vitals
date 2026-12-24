@@ -13,15 +13,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timer: DispatchSourceTimer?
 
     private let bar = BarView()
+    private let fullScreenBar = FullScreenBar()
     private var lastSignature = ""
 
     // Owned by the sampler queue: read and written only there.
     private var snap = Snapshot()
     private var history: [Double] = []
     private var metrics = Metric.enabled
+    private var cpuStyle = CPUStyle.current
     private var groups: [ProcGroup] = []
     private var detailOpen = false
-    /// False while the Servers tab is open: the app list is then not shown, so not scanned.
+    /// False while another tab is open: the app list is then not shown, so not scanned.
     private var scanApps = true
 
     /// Seconds between refreshes. The status item redraw costs far more than reading the
@@ -45,6 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.frame.size = view.fittingSize
         return viewItem(view)
     }()
+    private lazy var cpuStyleItem: NSMenuItem = {
+        let view = NSHostingView(rootView: CPUStyleView(model: settingsModel))
+        view.frame.size = view.fittingSize
+        return viewItem(view)
+    }()
     private var summaryView: NSHostingView<SummaryView>?
     private var detailItems: [(item: NSMenuItem, label: String)] = []
     private var appItems: [NSMenuItem] = []
@@ -58,8 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var icons: [String: NSImage] = [:]
     private var fitCache: [String: String] = [:]
 
-    // The two tabs. System items hide on the Servers tab and server items on the System tab;
-    // NSMenu handles items appearing and disappearing while it is open.
+    // The tabs. Each tab's items hide while another one is open; NSMenu handles items appearing and disappearing while it is open.
     private var systemItems: [NSMenuItem] = []
     /// Every Servers-tab item, with the group it belongs to and whether it is a server row
     /// (shown only while its group is open) or a group header.
@@ -74,8 +80,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var menuOnScreen = false
     /// What the server items were last built from, so an unchanged scan touches nothing.
     private var builtServers = ""
-    /// A scan arrived while the System tab was shown; the items are rebuilt on switching.
+    /// A scan arrived while another tab was shown; the items are rebuilt on switching.
     private var serversStale = false
+
+    private let disk = DiskModel()
+    private var diskItem: NSMenuItem?
+    private var diskScan: DiskScan?
+    /// When each item was measured. Scanning reads every file's size, so results are kept.
+    private var diskMeasured: [String: Date] = [:]
+    private let diskMaxAge = 3600.0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let button = statusItem.button {
@@ -90,8 +103,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.action = #selector(clicked)
         }
         settingsModel.toggle = { [weak self] m in self?.toggleMetric(m) }
+        settingsModel.setCPUStyle = { [weak self] style in self?.setCPUStyle(style) }
         model.onTabChange = { [weak self] in self?.tabChanged() }
         servers.refresh = { [weak self] in self?.rescanServers() }
+        disk.refresh = { [weak self] in self?.scanDisk(force: true) }
+        disk.clear = { [weak self] item in self?.clear(item) }
+        disk.reveal = { [weak self] item in self?.reveal(item) }
         servers.toggle = { [weak self] group in self?.toggle(group) }
         servers.kill = { [weak self] list in self?.kill(list) }
         model.onSortChange = { [weak self] in
@@ -103,6 +120,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(self, selector: #selector(pause), name: NSWorkspace.willSleepNotification, object: nil)
         nc.addObserver(self, selector: #selector(resume), name: NSWorkspace.didWakeNotification, object: nil)
+        // The item's occlusion changes as the menu bar hides and slides back in, and its
+        // window moves when other items come and go.
+        nc.addObserver(self, selector: #selector(refreshFullScreenBar),
+                       name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(itemWindowChanged), name: name, object: nil)
+        }
+        fullScreenBar.onClick = { [weak self] point in self?.showMenu(at: point) }
 
         queue.async { [weak self] in self?.sampleAll() }
         start()
@@ -172,6 +197,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func readSlow() {
         if metrics.contains(.gpu) { snap.gpu = sensors.gpuUsage() }
+        if metrics.contains(.disk) { readDisk() }
+    }
+
+    private func readDisk() {
+        let d = sensors.disk()
+        snap.diskFreeGB = d.freeGB; snap.diskTotalGB = d.totalGB
     }
 
     /// Everything the detail menu shows beyond the fast tier, read every refresh while it is
@@ -185,28 +216,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func publish() {
-        let s = snap, h = history, ms = metrics, g = groups
+        let s = snap, h = history, ms = metrics, style = cpuStyle, g = groups
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if self.menuShown { self.updateMenu(s, h, g) }
-            self.redrawIfChanged(s, h, ms)
+            self.redrawIfChanged(s, h, ms, style)
         }
     }
 
     /// Re-renders only when something actually visible changed.
-    private func redrawIfChanged(_ s: Snapshot, _ h: [Double], _ ms: [Metric]) {
+    private func redrawIfChanged(_ s: Snapshot, _ h: [Double], _ ms: [Metric], _ style: CPUStyle) {
         var sig = ms.map(\.rawValue).joined(separator: ",")
         sig += "|\(Int(s.ramPct.rounded()))|\(s.tempText)|\(Int(s.watts * 10))|\(Int(s.gpu))"
+        if ms.contains(.disk) { sig += "|" + s.diskFreeText }
         if ms.contains(.net) { sig += "|\(rateText(s.netDown))" }
-        if ms.contains(.cpu) { sig += "|" + h.map { String(Int($0)) }.joined(separator: ".") }
+        if ms.contains(.cpu) {
+            sig += "|" + style.rawValue
+            if style.showsPercent { sig += "|" + s.cpuText }
+            // Left out without the graph, so a percentage alone redraws only when it changes.
+            if style.showsGraph { sig += "|" + h.map { String(Int($0)) }.joined(separator: ".") }
+        }
         guard sig != lastSignature else { return }
         lastSignature = sig
 
-        bar.snap = s; bar.history = h; bar.metrics = ms
-        let w = Bar.totalWidth(s, metrics: ms)
+        for view in [bar, fullScreenBar.view] {
+            view.snap = s; view.history = h; view.metrics = ms; view.cpuStyle = style
+            view.needsDisplay = true
+        }
+        let w = Bar.totalWidth(s, metrics: ms, cpuStyle: style)
         if abs(statusItem.length - w) > 0.5 { statusItem.length = w }
-        bar.needsDisplay = true
+        refreshFullScreenBar()
         statusItem.button?.setAccessibilityValue(Bar.spoken(s, metrics: ms))
+    }
+
+    @objc private func itemWindowChanged(_ note: Notification) {
+        if note.object as? NSWindow === statusItem.button?.window { refreshFullScreenBar() }
+    }
+
+    @objc private func refreshFullScreenBar() {
+        fullScreenBar.refresh(item: bar)
     }
 
     // MARK: the menu
@@ -214,18 +262,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func clicked() { showMenu() }
 
     /// A real NSMenu, so the system draws the glass, border, position and highlight exactly
-    /// as it does for every other menu bar menu.
-    private func showMenu() {
+    /// as it does for every other menu bar menu. `point` is where to open it from the copy
+    /// shown in full screen, when the item itself is hidden.
+    private func showMenu(at point: NSPoint? = nil) {
         guard let button = statusItem.button else { return }
         let menu = self.menu ?? buildMenu()
 
         // Read synchronously, so the menu opens with live values and its lists already in
-        // place. A few ms, once per open; disk space is read here and nowhere else.
+        // place. A few ms, once per open.
         let onSystem = model.tab == .system
         let (s, h, g) = queue.sync { () -> (Snapshot, [Double], [ProcGroup]) in
             detailOpen = true
             scanApps = onSystem
-            snap.diskFreeGB = sensors.diskFreeGB()
+            readDisk()
             if metrics.contains(.net) == false { _ = sensors.network() }   // baseline for the rate
             readDetail()
             return (snap, history, groups)
@@ -246,7 +295,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         processServers = Servers.scan()
         rebuildServerItems()
         refreshContainers()
+        if model.tab == .disk { scanDisk() }
 
+        if let point {
+            menu.popUp(positioning: nil, at: point, in: nil)
+            return
+        }
         // Clicking a status item that has a menu opens it in the system's own place and
         // highlights the item. Attach it only for this click, so the action keeps firing.
         statusItem.menu = menu
@@ -259,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
 
-        let tabs = NSHostingView(rootView: TabBarView(model: model, servers: servers))
+        let tabs = NSHostingView(rootView: TabBarView(model: model, servers: servers, disk: disk))
         tabs.frame.size = tabs.fittingSize
         menu.addItem(viewItem(tabs))
 
@@ -318,6 +372,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
 
+        let diskItem = viewItem(NSHostingView(rootView: DiskView(model: model, disk: disk)))
+        diskItem.isHidden = true
+        menu.addItem(diskItem)
+        self.diskItem = diskItem
+
         let footerSeparator = NSMenuItem.separator()
         menu.addItem(footerSeparator)
         footerStart = footerSeparator
@@ -361,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "Swap Used": value = String(format: "%.1f GB", s.swapGB)
             case "Network":   value = "↓ \(rateText(s.netDown))   ↑ \(rateText(s.netUp))"
             case "Power":     value = String(format: "%.1f W", s.watts)
-            default:          value = s.diskFreeGB > 0 ? String(format: "%.0f GB", s.diskFreeGB) : "—"
+            default:          value = s.diskFreeText
             }
             item.attributedTitle = tabbed(label, value: value, at: 210)
         }
@@ -371,7 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateApps(_ g: [ProcGroup]) {
         if !g.isEmpty || model.tab == .system { lastGroups = g }
-        // Not built yet, or the Servers tab is open and the app rows stay hidden.
+        // Not built yet, or another tab is open and the app rows stay hidden.
         guard !appItems.isEmpty, model.tab == .system else { return }
         let byID = Dictionary(g.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let next: [ProcGroup?]
@@ -482,7 +541,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let onSystem = model.tab == .system
         appsFrozen = false
         servers.hovered = nil
-        if !onSystem && serversStale { rebuildServerItems() }
+        disk.hovered = nil
+        disk.confirming = nil
+        if model.tab == .servers && serversStale { rebuildServerItems() }
+        if model.tab == .disk { scanDisk() } else { stopDiskScan() }
         applyTab()
         queue.async { [weak self] in
             guard let self else { return }
@@ -490,16 +552,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Back on System: refresh the app list now rather than at the next tick.
             if onSystem && self.detailOpen { self.readDetail(); self.publish() }
         }
-        if !onSystem { rescanServers() }
+        if model.tab == .servers { rescanServers() }
     }
 
-    /// Shows the open tab's items and hides the other's.
+    /// Shows the open tab's items and hides the others'.
     private func applyTab() {
         let onSystem = model.tab == .system
         for item in systemItems { item.isHidden = !onSystem }
         if onSystem { updateApps(lastGroups) } else { appItems.forEach { $0.isHidden = true } }
+        diskItem?.isHidden = model.tab != .disk
         for entry in serverItems {
-            entry.item.isHidden = onSystem || (entry.isRow && !servers.expanded.contains(entry.group))
+            entry.item.isHidden = model.tab != .servers || (entry.isRow && !servers.expanded.contains(entry.group))
         }
     }
 
@@ -512,9 +575,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Changing an open menu's items makes NSMenu lay it out again, and the rows below
         // the change sometimes do not redraw, leaving a blank gap above the footer. So an open
-        // menu is only changed when the change shows: not while the System tab hides these
+        // menu is only changed when the change shows: not while another tab hides these
         // items, and not when the scan found the same servers as last time.
-        if menuOnScreen && model.tab == .system { serversStale = true; return }
+        if menuOnScreen && model.tab != .servers { serversStale = true; return }
         let signature = all.map { "\($0.group.key)|\($0.id)|\($0.name)|\($0.detail)|\($0.ports)" }
             .sorted().joined(separator: "\n")
         if signature == builtServers && !serverItems.isEmpty { return }
@@ -607,6 +670,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: disk
+
+    /// Runs only while the Disk tab is on screen, and measures only what was not measured in
+    /// the last hour. Leaving the tab stops it; what it had finished is kept.
+    private func scanDisk(force: Bool = false) {
+        stopDiskScan()
+        if force { diskMeasured = [:] }
+        let known = Dictionary(disk.items.map { ($0.path, $0.bytes) }, uniquingKeysWith: { a, _ in a })
+        disk.items = Disk.candidates().map { item in
+            var item = item
+            item.bytes = known[item.path] ?? nil     // the last value, until measured again
+            return item
+        }
+        // The row count is settled here, before the tab shows, and does not change after.
+        if let v = diskItem?.view { v.frame.size = v.fittingSize }
+
+        let started = Date()
+        let stale = disk.items.filter { item in
+            !disk.clearing.contains(item.path) && diskMeasured[item.path].map { Date().timeIntervalSince($0) > diskMaxAge } ?? true
+        }
+        guard !stale.isEmpty else { return }
+        let scan = DiskScan()
+        diskScan = scan
+        disk.scanning = true
+        // Hundreds of small folders finish within a second, so results are shown in batches.
+        var batch: [DiskItem] = [], shown = Date.distantPast
+        let show = { [weak self] in
+            guard let self else { return }
+            // Cleared while this scan ran: the size after clearing is the right one.
+            batch.removeAll { item in
+                self.disk.clearing.contains(item.path) || self.diskMeasured[item.path].map { $0 > started } ?? false
+            }
+            guard !batch.isEmpty else { return }
+            let sizes = Dictionary(batch.map { ($0.path, $0.bytes) }, uniquingKeysWith: { a, _ in a })
+            self.disk.items = self.disk.items.map { item in
+                var item = item
+                if let bytes = sizes[item.path] { item.bytes = bytes }
+                return item
+            }
+            // Marked only once shown: a batch dropped by leaving the tab is measured again.
+            for path in sizes.keys { self.diskMeasured[path] = Date() }
+            batch = []
+            shown = Date()
+        }
+        scan.run(stale) { item in
+            batch.append(item)
+            if Date().timeIntervalSince(shown) > 0.5 { show() }
+        } done: { [weak self] in
+            show()
+            self?.diskScan = nil
+            self?.disk.scanning = false
+        }
+    }
+
+    private func stopDiskScan() {
+        diskScan?.cancel()
+        diskScan = nil
+        if disk.scanning { disk.scanning = false }
+    }
+
+    /// Goes on if the menu closes: stopping halfway would leave the cache half deleted.
+    private func clear(_ item: DiskItem) {
+        guard item.clearable, disk.clearing.insert(item.path).inserted else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let left = Disk.clear(item)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.disk.clearing.remove(item.path)
+                self.diskMeasured[item.path] = Date()
+                self.disk.items = self.disk.items.map { old in
+                    var new = old
+                    if new.path == item.path { new.bytes = left }
+                    return new
+                }
+                self.queue.async { self.readDisk(); self.publish() }
+            }
+        }
+    }
+
+    private func reveal(_ item: DiskItem) {
+        guard !item.path.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
+        menu?.cancelTracking()
+    }
+
     @objc private func openActivityMonitor() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.ActivityMonitor") else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
@@ -633,6 +781,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menuOnScreen = false
         appsFrozen = false
         servers.hovered = nil
+        disk.hovered = nil
+        disk.confirming = nil
+        stopDiskScan()
         // Stops the scanning that only the menu needs, and drops its cached state.
         queue.async { [weak self] in
             guard let self else { return }
@@ -648,10 +799,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         settingsModel.enabled = Metric.enabled
         settingsModel.hovered = nil
+        settingsModel.cpuStyle = CPUStyle.current
+        settingsModel.hoveredStyle = nil
         menu.addItem(sectionHeader("Show in Menu Bar (up to \(Metric.maxShown))"))
-        // One custom view for all six, so toggling one keeps the menu open.
+        // One custom view for all of them, so toggling one keeps the menu open.
         menu.addItem(togglesItem)
         menu.addItem(.separator())
+        menu.addItem(sectionHeader("Show CPU as"))
+        menu.addItem(cpuStyleItem)
+        menu.addItem(.separator())
+        let fullScreen = NSMenuItem(title: "Always Show in Full Screen", action: #selector(toggleFullScreen), keyEquivalent: "")
+        fullScreen.target = self
+        fullScreen.state = FullScreenBar.enabled ? .on : .off
+        menu.addItem(fullScreen)
         let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -685,6 +845,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.metrics = next
             self.sampleAll()
         }
+    }
+
+    private func setCPUStyle(_ style: CPUStyle) {
+        CPUStyle.current = style
+        settingsModel.cpuStyle = style
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.cpuStyle = style
+            self.publish()      // only the drawing changes, so there is nothing to read again
+        }
+    }
+
+    @objc private func toggleFullScreen() {
+        FullScreenBar.enabled.toggle()
+        refreshFullScreenBar()
     }
 
     @objc private func toggleLogin() {

@@ -2,10 +2,10 @@ import AppKit
 
 // MARK: - Which metrics appear in the menu bar
 
-/// Only what changes moment to moment. Battery is left to the system's own item, and disk
-/// and fan, which barely change, live in the detail menu's More Details.
+/// Battery is left to the system's own item, and the fan, which barely changes, lives in the
+/// detail menu's More Details.
 enum Metric: String, CaseIterable {
-    case cpu, temp, ram, net, watts, gpu
+    case cpu, temp, ram, disk, net, watts, gpu
 
     /// One name per metric, used in the bar's spoken label, the menu and the settings.
     var title: String {
@@ -13,6 +13,7 @@ enum Metric: String, CaseIterable {
         case .cpu:   return "CPU"
         case .temp:  return "Temperature"
         case .ram:   return "Memory"
+        case .disk:  return "Disk"
         case .net:   return "Network"
         case .watts: return "Power"
         case .gpu:   return "GPU"
@@ -25,6 +26,7 @@ enum Metric: String, CaseIterable {
         case .cpu:   return "cpu"
         case .temp:  return "thermometer.medium"
         case .ram:   return "memorychip"
+        case .disk:  return "internaldrive"
         case .net:   return "arrow.down"
         case .watts: return "bolt.fill"
         case .gpu:   return "display"
@@ -44,6 +46,27 @@ enum Metric: String, CaseIterable {
         set {
             UserDefaults.standard.set(newValue.map(\.rawValue), forKey: "metrics")
         }
+    }
+}
+
+/// How the bar shows CPU: the 2-minute graph, the current percentage, or both side by side.
+enum CPUStyle: String, CaseIterable {
+    case graph, percent, both
+
+    var title: String {
+        switch self {
+        case .graph:   return "Graph"
+        case .percent: return "Percentage"
+        case .both:    return "Graph and Percentage"
+        }
+    }
+
+    var showsGraph: Bool { self != .percent }
+    var showsPercent: Bool { self != .graph }
+
+    static var current: CPUStyle {
+        get { CPUStyle(rawValue: UserDefaults.standard.string(forKey: "cpuStyle") ?? "") ?? .graph }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "cpuStyle") }
     }
 }
 
@@ -76,7 +99,15 @@ extension Snapshot {
 
     /// The same compact forms the bar and the detail menu both use.
     var tempText: String { temp > 0 ? "\(Int(temp.rounded()))°" : "—" }
+    var cpuText: String { "\(Int(cpu.rounded()))%" }
+    /// Free space, not used: how much is left is what decides whether to clear something.
+    var diskFreeText: String { diskFreeGB > 0 ? diskText(diskFreeGB) : "—" }
     var ramText: String { "\(Int(ramPct.rounded()))%" }
+}
+
+/// "27 GB", "1.2 TB": decimal units, as Finder shows disk space.
+func diskText(_ gb: Double) -> String {
+    gb < 1000 ? "\(Int(gb.rounded())) GB" : String(format: "%.1f TB", gb / 1000)
 }
 
 /// "845 KB/s", "12.3 MB/s": decimal units, as Activity Monitor shows network rates.
@@ -95,6 +126,8 @@ enum Bar {
     // Monospaced digits stop the text from jittering as values change.
     static let valFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
     private static let symbolGap: CGFloat = 3
+    /// Between the CPU graph and its percentage, when both are shown.
+    private static let graphGap: CGFloat = 4
     static let gap: CGFloat = 10
 
     private static let symbols: [Metric: NSImage] = {
@@ -110,11 +143,11 @@ enum Bar {
     /// The width each value slot keeps, so the item does not change width as values move and
     /// does not push the menu bar items to its left. Sized for the usual two digits, not for
     /// "100": reserving that third digit left a visible gap after every value. A slot grows
-    /// only while its value is wider, which for temperature, memory and GPU is rare. Network
+    /// only while its value is wider, which for all but network and power is rare. Network
     /// and power change width all the time, so they keep room for their widest text.
     private static let valueWidths: [Metric: CGFloat] = {
         let widest: [Metric: [String]] = [
-            .temp: ["99°"], .ram: ["99%"], .gpu: ["99%"],
+            .cpu: ["99%"], .temp: ["99°"], .ram: ["99%"], .gpu: ["99%"],
             .watts: ["199.9 W"], .net: ["999 KB/s", "99.9 MB/s"],
         ]
         var out: [Metric: CGFloat] = [:]
@@ -141,24 +174,26 @@ enum Bar {
 
     private static func value(_ m: Metric, _ s: Snapshot) -> String {
         switch m {
-        case .cpu:   return ""
+        case .cpu:   return s.cpuText
         case .temp:  return s.tempText
         case .ram:   return s.ramText
+        case .disk:  return s.diskFreeText
         case .net:   return rateText(s.netDown)
         case .watts: return String(format: "%.1f W", s.watts)
         case .gpu:   return "\(Int(s.gpu.rounded()))%"
         }
     }
 
-    private static func width(_ m: Metric, _ s: Snapshot) -> CGFloat {
-        let symbol = symbols[m]?.size.width ?? 0
-        if m == .cpu { return symbol + symbolGap + graphW }
+    private static func width(_ m: Metric, _ s: Snapshot, cpuStyle: CPUStyle) -> CGFloat {
+        let symbol = (symbols[m]?.size.width ?? 0) + symbolGap
+        if m == .cpu && !cpuStyle.showsPercent { return symbol + graphW }
+        let graph = m == .cpu && cpuStyle.showsGraph ? graphW + graphGap : 0
         let text = valueText(value(m, s)).width
-        return symbol + symbolGap + max(valueWidths[m] ?? 0, text)
+        return symbol + graph + max(valueWidths[m] ?? 0, text)
     }
 
-    static func totalWidth(_ s: Snapshot, metrics: [Metric]) -> CGFloat {
-        let w = metrics.reduce(0) { $0 + width($1, s) }
+    static func totalWidth(_ s: Snapshot, metrics: [Metric], cpuStyle: CPUStyle) -> CGFloat {
+        let w = metrics.reduce(0) { $0 + width($1, s, cpuStyle: cpuStyle) }
         return w + gap * CGFloat(max(metrics.count - 1, 0)) + 4
     }
 
@@ -169,6 +204,7 @@ enum Bar {
             case .cpu:   return "CPU \(Int(s.cpu.rounded())) percent"
             case .temp:  return s.temp > 0 ? "Temperature \(Int(s.temp.rounded())) degrees" : "Temperature unavailable"
             case .ram:   return "Memory \(Int(s.ramPct.rounded())) percent"
+            case .disk:  return "Disk \(s.diskFreeText) free"
             case .net:   return "Network \(rateText(s.netDown)) down"
             case .watts: return String(format: "Power %.1f watts", s.watts)
             case .gpu:   return "GPU \(Int(s.gpu.rounded())) percent"
@@ -176,15 +212,15 @@ enum Bar {
         }.joined(separator: ", ")
     }
 
-    static func drawAll(_ s: Snapshot, history: [Double], metrics: [Metric]) {
+    static func drawAll(_ s: Snapshot, history: [Double], metrics: [Metric], cpuStyle: CPUStyle) {
         var x: CGFloat = 2
         for m in metrics {
-            draw(m, s, history: history, at: x)
-            x += width(m, s) + gap
+            draw(m, s, history: history, cpuStyle: cpuStyle, at: x)
+            x += width(m, s, cpuStyle: cpuStyle) + gap
         }
     }
 
-    private static func draw(_ m: Metric, _ s: Snapshot, history: [Double], at x: CGFloat) {
+    private static func draw(_ m: Metric, _ s: Snapshot, history: [Double], cpuStyle: CPUStyle, at x: CGFloat) {
         let midY = height / 2
         var cx = x
         if let img = symbols[m] {
@@ -192,9 +228,10 @@ enum Bar {
             drawTinted(img, in: r, color: .labelColor)
             cx += img.size.width + symbolGap
         }
-        if m == .cpu {
+        if m == .cpu && cpuStyle.showsGraph {
             drawSparkline(history, rect: NSRect(x: cx, y: midY - graphH / 2, width: graphW, height: graphH))
-            return
+            guard cpuStyle.showsPercent else { return }
+            cx += graphW + graphGap
         }
         let e = valueText(value(m, s))
         e.text.draw(at: NSPoint(x: cx, y: midY - e.height / 2))
@@ -242,9 +279,10 @@ final class BarView: NSView {
     var snap = Snapshot()
     var history: [Double] = []
     var metrics: [Metric] = []
+    var cpuStyle = CPUStyle.graph
 
     override func draw(_ dirtyRect: NSRect) {
-        Bar.drawAll(snap, history: history, metrics: metrics)
+        Bar.drawAll(snap, history: history, metrics: metrics, cpuStyle: cpuStyle)
     }
 
     /// Let clicks fall through to the status item button, which already handles them.

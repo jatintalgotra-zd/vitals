@@ -18,13 +18,14 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "==> compiling sensor layer (C)"
 clang -O2 -target "$TARGET" -c src/smc.c -o "$BUILD/smc.o"
+clang -O2 -target "$TARGET" -c src/disk.c -o "$BUILD/disk.o"
 
 echo "==> compiling app (Swift)"
 # -swift-version 5 keeps us out of Swift 6 strict-concurrency churn for a single-delegate app.
 swiftc -O -swift-version 5 -target "$TARGET" \
     -import-objc-header src/Bridging.h \
-    src/Sensors.swift src/Processes.swift src/UI.swift src/Servers.swift src/Docker.swift src/Detail.swift src/main.swift \
-    "$BUILD/smc.o" \
+    src/Sensors.swift src/Processes.swift src/UI.swift src/FullScreen.swift src/Servers.swift src/Docker.swift src/Disk.swift src/Detail.swift src/main.swift \
+    "$BUILD/smc.o" "$BUILD/disk.o" \
     -framework AppKit -framework SwiftUI -framework IOKit -framework ServiceManagement \
     -o "$APP/Contents/MacOS/Vitals"
 

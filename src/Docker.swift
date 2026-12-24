@@ -29,6 +29,30 @@ enum Docker {
         }
     }
 
+    static var installed: Bool { cli != nil }
+
+    /// What `docker image prune -a` would free; nil when Docker does not answer. Volumes are
+    /// left out: they hold data, not caches.
+    static func unusedImageBytes() -> UInt64? {
+        let out = run(["system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"], timeout: 10)
+        for line in out.split(separator: "\n") {
+            let f = line.components(separatedBy: "\t")
+            if f.count == 2, f[0] == "Images" { return bytes(f[1]) }
+        }
+        return nil
+    }
+
+    static func removeUnusedImages() { _ = run(["image", "prune", "--all", "--force"], timeout: 300) }
+
+    /// "12.66GB (66%)" gives 12660000000: Docker writes decimal units.
+    static func bytes(_ text: String) -> UInt64? {
+        let size = text.prefix { $0 != " " }
+        let number = size.prefix { $0.isNumber || $0 == "." }
+        let units: [String: Double] = ["B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12]
+        guard let n = Double(number), let unit = units[String(size.dropFirst(number.count))] else { return nil }
+        return UInt64(n * unit)
+    }
+
     static func stop(_ id: String) { _ = run(["stop", id], timeout: 30) }
 
     /// "0.0.0.0:8000-8001->80-81/tcp, [::]:3306->3306/tcp, 33060/tcp" gives [3306, 8000, 8001].
