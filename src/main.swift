@@ -527,8 +527,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in systemItems { item.isHidden = !onSystem }
         if onSystem { updateApps(lastGroups) } else { appItems.forEach { $0.isHidden = true } }
         for entry in serverItems {
-            entry.item.isHidden = onSystem || (entry.isRow && !servers.expanded.contains(entry.group))
+            entry.item.isHidden = isServerItemHidden(group: entry.group, isRow: entry.isRow)
         }
+    }
+
+    /// Server items show only on their tab, and a server row only while its group is open.
+    private func isServerItemHidden(group: String, isRow: Bool) -> Bool {
+        model.tab == .system || (isRow && !servers.expanded.contains(group))
     }
 
     /// Replaces the Servers tab's items with the latest scan: one item per group header and
@@ -538,10 +543,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let all = processServers + containers
         servers.count = all.count
 
-        // Changing an open menu's items makes NSMenu lay it out again, and the rows below
-        // the change sometimes do not redraw, leaving a blank gap above the footer. So an open
-        // menu is only changed when the change shows: not while the System tab hides these
-        // items, and not when the scan found the same servers as last time.
+        // Changing an open menu's items makes NSMenu lay it out again. So an open menu is only
+        // changed when the change shows: not while the System tab hides these items, and not
+        // when the scan found the same servers as last time.
         if menuOnScreen && model.tab == .system { serversStale = true; return }
         let signature = all.map { "\($0.group.key)|\($0.id)|\($0.name)|\($0.detail)|\($0.ports)" }
             .sorted().joined(separator: "\n")
@@ -555,6 +559,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         func insert(_ view: NSView, group: String, isRow: Bool) {
             view.frame.size = view.fittingSize
             let item = viewItem(view)
+            // Must come before insertItem. An open menu adds items later but hides them at once,
+            // by position, so hiding a new item after adding it can hide a footer item instead.
+            item.isHidden = isServerItemHidden(group: group, isRow: isRow)
             menu.insertItem(item, at: index)
             index += 1
             serverItems.append((item, group, isRow))
