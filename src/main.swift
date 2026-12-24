@@ -413,17 +413,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func appTitle(_ g: ProcGroup) -> NSAttributedString {
         let font = NSFont.menuFont(ofSize: 0)
         let value = model.sortByCPU ? cpuText(g) : memoryText(g.memory)
-        let name = fit(g.name, g.detail, font: font, width: 180)
+        let name = fit(g.name, g.detail, font: font, width: 205)
         let out = NSMutableAttributedString(string: name.0, attributes: [.font: font])
         if !name.1.isEmpty {
             out.append(NSAttributedString(string: " " + name.1, attributes: [
                 .font: font, .foregroundColor: NSColor.secondaryLabelColor,
             ]))
         }
-        // Title text starts ~38 pt in, after the icon; a tab stop at 238 ends the value
-        // ~64 pt before the edge, room for the submenu arrow, in the 340 pt menu.
-        out.append(tabbed("", value: value, at: 238))
-        out.addAttribute(.paragraphStyle, value: tabStyle(238), range: NSRange(location: 0, length: out.length))
+        // 253 is the last tab stop that keeps the menu at 340 pt: macOS reserves the space
+        // after the title for the submenu arrow. Negative kern on the last character makes the
+        // value measure 10 pt narrower than it draws, so it can sit in that reserved space.
+        out.append(tabbed("", value: value, at: 253))
+        out.addAttribute(.paragraphStyle, value: tabStyle(253), range: NSRange(location: 0, length: out.length))
+        out.addAttribute(.kern, value: -10, range: NSRange(location: out.length - 1, length: 1))
         return out
     }
 
