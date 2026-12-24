@@ -11,4 +11,12 @@ void smc_close(void);
 /// The ioctl struct this depends on must stay in C — Swift does not reproduce its layout.
 bool smc_read(const char *key, double *out);
 
+// The disk space a folder uses, in bytes. Does not follow links. Stops early, with a partial
+// result, once *cancel is not 0.
+uint64_t disk_folder_size(const char *path, const volatile int32_t *cancel);
+
+// Deletes everything in a folder and keeps the folder. Does not follow links, and does
+// nothing if the path is itself a link. Goes on past what it cannot delete.
+void disk_empty_folder(const char *path);
+
 #endif

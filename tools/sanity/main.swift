@@ -50,7 +50,9 @@ check("fan", s.fanRPM(), 0, 10000, " rpm")
 check("fan count", Double(s.fanCount()), 0, 8)
 
 print("\n-- disk / gpu")
-check("disk free", s.diskFreeGB(), 1, 100_000, " GB")
+let d = s.disk()
+check("disk total", d.totalGB, 100, 100_000, " GB")
+check("disk free", d.freeGB, 1, d.totalGB, " GB")
 check("gpu", s.gpuUsage(), 0, 100, "%")
 
 print("\n-- network")

@@ -46,7 +46,7 @@ final class VitalsModel: ObservableObject {
     var onTabChange: (() -> Void)?
 }
 
-enum MenuTab: String { case system, servers }
+enum MenuTab: String { case system, servers, disk }
 
 /// The status of the Mac in a few words; the worst problem wins.
 func statusLine(_ s: Snapshot) -> (text: String, severity: Severity) {
@@ -85,7 +85,7 @@ struct SummaryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row("cpu", "CPU", value: "\(Int(s.cpu.rounded()))%")
+            row("cpu", "CPU", value: s.cpuText)
             TrendGraph(history: model.history)
                 .frame(height: 38)
                 .padding(.top, 4)
@@ -248,12 +248,16 @@ private struct ForceQuitButtonStyle: ButtonStyle {
 
 // MARK: - Settings: menu bar metrics
 
-/// Which metrics the bar shows. Shared by the toggle rows and the app delegate.
+/// Which metrics the bar shows, and how. Shared by the settings rows and the app delegate.
 final class SettingsModel: ObservableObject {
     @Published var enabled: [Metric] = Metric.enabled
     @Published var hovered: Metric?
     /// Called with the metric the user clicked; the delegate applies the change.
     var toggle: ((Metric) -> Void)?
+
+    @Published var cpuStyle = CPUStyle.current
+    @Published var hoveredStyle: CPUStyle?
+    var setCPUStyle: ((CPUStyle) -> Void)?
 }
 
 /// The metric choices, drawn like native menu items. A native item closes the whole menu
@@ -274,13 +278,51 @@ struct MetricTogglesView: View {
         let on = model.enabled.contains(m)
         // The last metric cannot be turned off, and no fourth can be turned on.
         let enabled = on ? model.enabled.count > 1 : model.enabled.count < Metric.maxShown
-        let lit = enabled && model.hovered == m
-        return HStack(spacing: 0) {
+        return SettingsRow(title: m.title, on: on, enabled: enabled, hovered: model.hovered == m,
+                           spoken: on ? "shown in menu bar" : "hidden") { inside in
+            if inside { model.hovered = m } else if model.hovered == m { model.hovered = nil }
+        } action: { model.toggle?(m) }
+    }
+}
+
+/// Graph, percentage or both: one is always chosen. Greyed out while CPU is not in the bar.
+struct CPUStyleView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(CPUStyle.allCases, id: \.self) { row($0) }
+        }
+        .padding(.horizontal, 5)
+        .frame(width: 210)
+    }
+
+    private func row(_ style: CPUStyle) -> some View {
+        let on = model.cpuStyle == style
+        return SettingsRow(title: style.title, on: on, enabled: model.enabled.contains(.cpu),
+                           hovered: model.hoveredStyle == style, spoken: on ? "selected" : "not selected") { inside in
+            if inside { model.hoveredStyle = style } else if model.hoveredStyle == style { model.hoveredStyle = nil }
+        } action: { model.setCPUStyle?(style) }
+    }
+}
+
+/// One choice with a checkmark, looking and highlighting like a native menu item.
+private struct SettingsRow: View {
+    let title: String
+    let on: Bool, enabled: Bool, hovered: Bool
+    /// The state VoiceOver reads after the title.
+    let spoken: String
+    let onHover: (Bool) -> Void
+    let action: () -> Void
+
+    var body: some View {
+        let lit = enabled && hovered
+        HStack(spacing: 0) {
             Image(systemName: "checkmark")
                 .font(.system(size: 12, weight: .semibold))
                 .opacity(on ? 1 : 0)
                 .frame(width: 17, alignment: .leading)
-            Text(m.title)
+            Text(title)
             Spacer()
         }
         .font(.system(size: 13))
@@ -290,40 +332,40 @@ struct MetricTogglesView: View {
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(lit ? Color(nsColor: .controlAccentColor) : .clear))
         .contentShape(Rectangle())
-        .onHover { inside in
-            if inside { model.hovered = m } else if model.hovered == m { model.hovered = nil }
-        }
-        .onTapGesture { if enabled { model.toggle?(m) } }
+        .onHover(perform: onHover)
+        .onTapGesture { if enabled { action() } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(m.title)
-        .accessibilityValue(on ? "shown in menu bar" : "hidden")
+        .accessibilityLabel(title)
+        .accessibilityValue(spoken)
         .accessibilityAddTraits(.isButton)
     }
 }
 
 // MARK: - Tabs
 
-/// The top of the menu: a centered capsule control, System | Local Servers, and under it a
-/// title line for the open tab with what that tab needs at the right: the status on System,
-/// the count and a rescan button on Local Servers.
+/// The top of the menu: a centered capsule control, System | Local Servers | Disk, and under
+/// it a title line for the open tab with what that tab needs at the right: the status on
+/// System, a count or total and a rescan button on the others.
 struct TabBarView: View {
     @ObservedObject var model: VitalsModel
     @ObservedObject var servers: ServersModel
+    @ObservedObject var disk: DiskModel
 
     var body: some View {
         let status = statusLine(model.snap)
         VStack(spacing: 6) {
             HStack(spacing: 0) {
-                // A problem stays visible from the other tab as a dot on System.
-                segment("System", .system, dot: model.tab == .servers ? alertColor(status.severity) : nil)
+                // A problem stays visible from the other tabs as a dot on System.
+                segment("System", .system, dot: model.tab != .system ? alertColor(status.severity) : nil)
                 segment("Local Servers", .servers, dot: nil)
+                segment("Disk", .disk, dot: nil)
             }
             .padding(2)
             .background(Capsule().fill(labelText.opacity(0.09)))
             .padding(.top, 8)
 
             HStack(spacing: 6) {
-                Text(model.tab == .system ? "Vitals" : "Local Servers")
+                Text(model.tab == .system ? "Vitals" : model.tab == .servers ? "Local Servers" : "Disk")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(labelText)
                 Spacer(minLength: 8)
@@ -335,10 +377,12 @@ struct TabBarView: View {
                         Text(status.text).foregroundColor(secondaryText)
                     }
                 } else {
-                    if servers.count > 0 {
+                    if model.tab == .disk {
+                        Text(disk.summary).monospacedDigit().foregroundColor(secondaryText)
+                    } else if servers.count > 0 {
                         Text("\(servers.count) running").foregroundColor(secondaryText)
                     }
-                    Button { servers.refresh?() } label: {
+                    Button { model.tab == .disk ? disk.refresh?() : servers.refresh?() } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(secondaryText)
@@ -548,5 +592,140 @@ struct ServersEmptyView: View {
         .font(.system(size: 13))
         .frame(width: menuContentWidth)
         .padding(.vertical, 18)
+    }
+}
+
+// MARK: - Disk tab
+
+/// What the Disk tab shows: free space, and the largest things that can be cleared.
+final class DiskModel: ObservableObject {
+    static let maxRows = 8
+
+    @Published var items: [DiskItem] = []
+    @Published var scanning = false
+    @Published var hovered: String?
+    var refresh: (() -> Void)?
+    var reveal: ((DiskItem) -> Void)?
+    /// The one row asking "Clear 31.8 GB?", and the rows being cleared now, by path.
+    @Published var confirming: String?
+    @Published var clearing: Set<String> = []
+    var clear: ((DiskItem) -> Void)?
+
+    /// Largest first; what is not measured yet comes last, in the order it is measured.
+    var top: [DiskItem] {
+        items.enumerated()
+            .sorted { ($0.element.bytes ?? 0, -$0.offset) > ($1.element.bytes ?? 0, -$1.offset) }
+            .prefix(Self.maxRows).map(\.element)
+    }
+
+    var summary: String {
+        let total = items.reduce(0) { $0 + ($1.bytes ?? 0) }
+        if scanning { return total == 0 ? "Scanning…" : "Scanning… \(fileText(total))" }
+        return items.isEmpty ? "" : "\(fileText(total)) can be cleared"
+    }
+}
+
+/// "31.8 GB", "640 MB": decimal units, as Finder shows files.
+func fileText(_ bytes: UInt64) -> String {
+    let mb = Double(bytes) / 1e6
+    return mb < 1000 ? "\(Int(mb.rounded())) MB" : String(format: "%.1f GB", mb / 1000)
+}
+
+/// One view of a fixed height: rows fill in and re-sort during a scan without NSMenu having
+/// to lay the open menu out again.
+struct DiskView: View {
+    @ObservedObject var model: VitalsModel
+    @ObservedObject var disk: DiskModel
+
+    var body: some View {
+        let s = model.snap
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("\(s.diskFreeText) free")
+                Spacer()
+                Text("of \(diskText(s.diskTotalGB))").foregroundColor(secondaryText)
+            }
+            .monospacedDigit()
+            .padding(.horizontal, menuInset)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(labelText.opacity(0.12))
+                    Capsule().fill(labelText.opacity(0.7)).frame(width: geo.size.width * used(s))
+                }
+            }
+            .frame(height: 6)
+            .padding(.horizontal, menuInset)
+            .padding(.top, 5)
+            .padding(.bottom, 12)
+
+            Text("Can be cleared").font(.system(size: 12, weight: .semibold)).foregroundColor(secondaryText)
+                .padding(.horizontal, menuInset)
+                .padding(.bottom, 3)
+            if disk.items.isEmpty {
+                Text("No caches found").foregroundColor(secondaryText).padding(.horizontal, menuInset).frame(height: 26)
+            }
+            ForEach(disk.top, id: \.path) { row($0) }
+        }
+        .font(.system(size: 13))
+        .foregroundColor(labelText)
+        .padding(.top, 2)
+        .frame(width: menuContentWidth, alignment: .leading)
+    }
+
+    private func used(_ s: Snapshot) -> CGFloat {
+        s.diskTotalGB > 0 ? CGFloat(min(max(1 - s.diskFreeGB / s.diskTotalGB, 0), 1)) : 0
+    }
+
+    private func row(_ item: DiskItem) -> some View {
+        let hovered = disk.hovered == item.path
+        let clearing = disk.clearing.contains(item.path)
+        let confirming = disk.confirming == item.path && !clearing
+        let size = item.bytes.map(fileText) ?? (disk.scanning ? "…" : "—")
+        // Images built here cannot be downloaded again, so that row says so before clearing.
+        let question = item.path.isEmpty ? "Clear your builds too?" : "Clear \(size)?"
+        return HStack(spacing: 8) {
+            Image(systemName: item.path.isEmpty ? "shippingbox" : "folder")
+                .font(.system(size: 12))
+                .foregroundColor(secondaryText)
+                .frame(width: 18)
+            Text(confirming ? question : Disk.displayName(item)).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            if clearing {
+                Text("Clearing…").foregroundColor(secondaryText)
+                ProgressView().controlSize(.mini)
+            } else if confirming {
+                // Cancel takes the place of the first Clear, so a double click clears nothing.
+                button("Clear", .systemRed) { disk.confirming = nil; disk.clear?(item) }
+                button("Cancel", .systemGray) { disk.confirming = nil }
+            } else {
+                Text(size).monospacedDigit().foregroundColor(item.bytes == nil ? secondaryText : labelText)
+                if hovered && item.clearable && (item.bytes ?? 0) > 0 {
+                    button("Clear", .systemRed) { disk.confirming = item.path }
+                        .accessibilityLabel("Clear \(Disk.displayName(item))")
+                }
+            }
+        }
+        .padding(.leading, menuInset - 5)
+        .padding(.trailing, menuInset - 5)
+        .frame(height: 26)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(labelText.opacity(hovered ? 0.08 : 0)))
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { disk.hovered = item.path } else if disk.hovered == item.path { disk.hovered = nil }
+        }
+        .onTapGesture { if !confirming && !clearing { disk.reveal?(item) } }
+        .help(item.path.isEmpty ? item.hint : (item.path as NSString).abbreviatingWithTildeInPath + "\n" + item.hint)
+        .padding(.horizontal, 5)
+    }
+
+    private func button(_ title: String, _ color: NSColor, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 52, height: 18)
+                .background(Capsule().fill(Color(nsColor: color)))
+        }
+        .buttonStyle(.plain)
     }
 }
