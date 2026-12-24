@@ -177,7 +177,7 @@ struct CapsuleSwitch<Value: Hashable>: View {
     }
     let items: [Item]
     @Binding var selection: Value
-    /// The small one is as big as a small native segmented control: 20 pt high, equal segments.
+    /// The small one is as big as a small native segmented control, with equal segments.
     var small = false
 
     var body: some View {
@@ -191,14 +191,21 @@ struct CapsuleSwitch<Value: Hashable>: View {
     private func segment(_ item: Item) -> some View {
         let on = selection == item.value
         return HStack(spacing: 5) {
-            Text(item.title)
+            if small {
+                // Every segment is as wide as the longest title.
+                ZStack {
+                    ForEach(items, id: \.value) { Text($0.title).hidden() }
+                    Text(item.title)
+                }
+            } else {
+                Text(item.title)
+            }
             if let dot = item.dot { Circle().fill(dot).frame(width: 6, height: 6) }
         }
         .font(.system(size: small ? 11 : 12.5, weight: .medium))
         .foregroundColor(on ? labelText : secondaryText)
-        .padding(.horizontal, small ? 0 : 16)
-        .padding(.vertical, small ? 0 : 4)
-        .frame(width: small ? 61 : nil, height: small ? 16 : nil)
+        .padding(.horizontal, small ? 8.5 : 16)
+        .padding(.vertical, small ? 1 : 4)
         .background(Capsule().fill(on ? labelText.opacity(0.2) : Color.clear))
         .contentShape(Capsule())
         .onTapGesture { selection = item.value }

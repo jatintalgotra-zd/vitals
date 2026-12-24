@@ -57,6 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var appsFrozen = false
     private var icons: [String: NSImage] = [:]
     private var fitCache: [String: String] = [:]
+    /// Where an app row's value ends and how wide its name may get, from measureAppRows.
+    private var valueEdge: CGFloat = 0
+    private var nameWidth: CGFloat = 0
+    /// How far a value draws past valueEdge, into the space macOS keeps before the arrow.
+    private let valueOverhang: CGFloat = 10
 
     // The two tabs. System items hide on the Servers tab and server items on the System tab;
     // NSMenu handles items appearing and disappearing while it is open.
@@ -332,9 +337,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.submenu = settings
         menu.addItem(settingsItem)
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit Vitals", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
+        // A visible shortcut makes macOS widen the right-hand column of every row, which pushes
+        // the app values away from their arrows. A hidden twin keeps Command-Q working.
+        let quitAction = #selector(NSApplication.terminate(_:))
+        menu.addItem(NSMenuItem(title: "Quit Vitals", action: quitAction, keyEquivalent: ""))
+        let quitKey = NSMenuItem(title: "Quit Vitals", action: quitAction, keyEquivalent: "q")
+        quitKey.isHidden = true
+        quitKey.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(quitKey)
 
+        measureAppRows(in: menu)
         self.menu = menu
         return menu
     }
@@ -409,23 +421,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     private lazy var cardMenus: [NSMenu?] = appItems.map(\.submenu)
 
+    /// Finds the furthest right a value can end without widening the menu. macOS decides how
+    /// much space the icon, arrow and shortcut columns take, so ask it: give one row a title
+    /// as wide as the whole menu, and what the menu grows by is what those columns need.
+    private func measureAppRows(in menu: NSMenu) {
+        guard let row = appItems.first else { return }
+        row.image = NSImage(size: iconSize)
+        row.attributedTitle = tabbed("", value: "0%", at: menuContentWidth)
+        valueEdge = (2 * menuContentWidth - menu.size.width).rounded(.down)
+        row.attributedTitle = nil
+        // Leave room for the widest value, so names keep their length as values change.
+        let widest = ("1023 MB" as NSString).size(withAttributes: [.font: valueFont]).width
+        nameWidth = valueEdge + valueOverhang - widest - 8
+    }
+
     /// "claude --resume ac6d…" with the arguments in grey and the value at the right edge.
     private func appTitle(_ g: ProcGroup) -> NSAttributedString {
         let font = NSFont.menuFont(ofSize: 0)
         let value = model.sortByCPU ? cpuText(g) : memoryText(g.memory)
-        let name = fit(g.name, g.detail, font: font, width: 205)
+        let name = fit(g.name, g.detail, font: font, width: nameWidth)
         let out = NSMutableAttributedString(string: name.0, attributes: [.font: font])
         if !name.1.isEmpty {
             out.append(NSAttributedString(string: " " + name.1, attributes: [
                 .font: font, .foregroundColor: NSColor.secondaryLabelColor,
             ]))
         }
-        // 253 is the last tab stop that keeps the menu at 340 pt: macOS reserves the space
-        // after the title for the submenu arrow. Negative kern on the last character makes the
-        // value measure 10 pt narrower than it draws, so it can sit in that reserved space.
-        out.append(tabbed("", value: value, at: 253))
-        out.addAttribute(.paragraphStyle, value: tabStyle(253), range: NSRange(location: 0, length: out.length))
-        out.addAttribute(.kern, value: -10, range: NSRange(location: out.length - 1, length: 1))
+        out.append(tabbed("", value: value, at: valueEdge))
+        out.addAttribute(.paragraphStyle, value: tabStyle(valueEdge), range: NSRange(location: 0, length: out.length))
+        // Negative kern on the last character: the value measures narrower than it draws.
+        out.addAttribute(.kern, value: -valueOverhang, range: NSRange(location: out.length - 1, length: 1))
         return out
     }
 
@@ -446,6 +470,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return (n, d)
     }
 
+    private let valueFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular)
+    private let iconSize = NSSize(width: 16, height: 16)
+
     private func tabStyle(_ at: CGFloat) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         p.tabStops = [NSTextTab(textAlignment: .right, location: at)]
@@ -455,9 +482,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A label with its value right-aligned at `at`, so values line up in a column.
     private func tabbed(_ label: String, value: String, at: CGFloat) -> NSAttributedString {
         let font = NSFont.menuFont(ofSize: 0)
-        let digits = NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
         let out = NSMutableAttributedString(string: label, attributes: [.font: font])
-        out.append(NSAttributedString(string: "\t" + value, attributes: [.font: digits]))
+        out.append(NSAttributedString(string: "\t" + value, attributes: [.font: valueFont]))
         out.addAttribute(.paragraphStyle, value: tabStyle(at), range: NSRange(location: 0, length: out.length))
         return out
     }
@@ -467,7 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let hit = icons[key] { return hit }
         let img = g.appPath.map { NSWorkspace.shared.icon(forFile: $0) }
             ?? NSWorkspace.shared.icon(for: .unixExecutable)
-        img.size = NSSize(width: 16, height: 16)
+        img.size = iconSize
         icons[key] = img
         return img
     }
