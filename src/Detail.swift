@@ -167,6 +167,46 @@ private struct TrendGraph: View {
     }
 }
 
+// MARK: - Capsule switch, used for the tabs and the sort order
+
+struct CapsuleSwitch<Value: Hashable>: View {
+    struct Item {
+        let title: String
+        let value: Value
+        var dot: Color? = nil
+    }
+    let items: [Item]
+    @Binding var selection: Value
+    /// The small one is as big as a small native segmented control: 20 pt high, equal segments.
+    var small = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items, id: \.value) { segment($0) }
+        }
+        .padding(2)
+        .background(Capsule().fill(labelText.opacity(0.09)))
+    }
+
+    private func segment(_ item: Item) -> some View {
+        let on = selection == item.value
+        return HStack(spacing: 5) {
+            Text(item.title)
+            if let dot = item.dot { Circle().fill(dot).frame(width: 6, height: 6) }
+        }
+        .font(.system(size: small ? 11 : 12.5, weight: .medium))
+        .foregroundColor(on ? labelText : secondaryText)
+        .padding(.horizontal, small ? 0 : 16)
+        .padding(.vertical, small ? 0 : 4)
+        .frame(width: small ? 61 : nil, height: small ? 16 : nil)
+        .background(Capsule().fill(on ? labelText.opacity(0.2) : Color.clear))
+        .contentShape(Capsule())
+        .onTapGesture { selection = item.value }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
 // MARK: - "Top Apps" header with the sort order
 
 struct AppsHeaderView: View {
@@ -178,14 +218,10 @@ struct AppsHeaderView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(secondaryText)
             Spacer()
-            Picker("Sort by", selection: $model.sortByCPU) {
-                Text("CPU").tag(true)
-                Text("Memory").tag(false)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
+            CapsuleSwitch(items: [.init(title: "CPU", value: true), .init(title: "Memory", value: false)],
+                          selection: $model.sortByCPU, small: true)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Sort by")
         }
         .padding(.leading, menuInset)
         .padding(.trailing, menuTrailingInset)
@@ -313,13 +349,11 @@ struct TabBarView: View {
     var body: some View {
         let status = statusLine(model.snap)
         VStack(spacing: 6) {
-            HStack(spacing: 0) {
+            CapsuleSwitch(items: [
                 // A problem stays visible from the other tab as a dot on System.
-                segment("System", .system, dot: model.tab == .servers ? alertColor(status.severity) : nil)
-                segment("Local Servers", .servers, dot: nil)
-            }
-            .padding(2)
-            .background(Capsule().fill(labelText.opacity(0.09)))
+                .init(title: "System", value: .system, dot: model.tab == .servers ? alertColor(status.severity) : nil),
+                .init(title: "Local Servers", value: .servers),
+            ], selection: $model.tab)
             .padding(.top, 8)
 
             HStack(spacing: 6) {
@@ -357,23 +391,6 @@ struct TabBarView: View {
         }
         .frame(width: menuContentWidth)
         .padding(.bottom, 2)
-    }
-
-    private func segment(_ title: String, _ t: MenuTab, dot: Color?) -> some View {
-        let on = model.tab == t
-        return HStack(spacing: 5) {
-            Text(title)
-            if let dot { Circle().fill(dot).frame(width: 6, height: 6) }
-        }
-        .font(.system(size: 12.5, weight: .medium))
-        .foregroundColor(on ? labelText : secondaryText)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(on ? labelText.opacity(0.2) : Color.clear))
-        .contentShape(Capsule())
-        .onTapGesture { model.tab = t }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 
