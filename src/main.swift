@@ -3,6 +3,12 @@ import SwiftUI
 import ServiceManagement
 import UniformTypeIdentifiers
 
+/// A row drawn by its view. macOS also measures the title of such a row, and a long one makes
+/// the menu wider than the view, so this row never has a title.
+final class ViewMenuItem: NSMenuItem {
+    override var title: String { get { "" } set {} }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let sensors = Sensors()
@@ -352,7 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func viewItem(_ view: NSView) -> NSMenuItem {
-        let item = NSMenuItem()
+        let item = ViewMenuItem()
         item.view = view
         return item
     }
