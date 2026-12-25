@@ -1,0 +1,66 @@
+.hero { position: relative; height: var(--screen); overflow: clip; container: mac / inline-size; --menu: 1; }
+
+.bar, .canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.bar path { fill: #0b0f13; }
+/* Without WebGL: a picture of the weight, in the same place. */
+.flat { position: absolute; left: var(--x); top: calc(var(--top) - 2px); translate: -50% 0; width: calc(var(--r) * 2.2); display: grid; justify-items: center; }
+.flat::before { content: ""; width: 3px; height: calc(var(--drop) + var(--r) * 0.06); background: #131a20; }
+.flat img { width: 100%; margin-top: -12%; }
+
+/* The menu bar is the site's navigation. Its items ride on the beam. */
+.items { position: absolute; inset: 0 0 auto; height: 32px; display: flex; align-items: center; z-index: 3; color: #fff;
+  font: 400 14px/32px var(--system); padding: 0 clamp(12px, 2.4vw, 34px); gap: 6px; }
+.items nav { display: flex; margin-right: auto; }
+.items a, .items button, .items time { color: inherit; text-decoration: none; padding: 0 clamp(7px, 0.85vw, 12px); white-space: nowrap; will-change: transform; }
+.items nav a:hover { text-decoration: underline; text-decoration-thickness: 1px; }
+.items .vitals { appearance: none; border: 0; background: none; font: inherit; cursor: pointer; }
+.items .vitals[hidden] { display: none; }
+.items :is(a, button):focus-visible { outline-color: #fff; outline-offset: -4px; }
+.items .brand { font-weight: 700; }
+.items .vitals { display: grid; place-items: center; height: 24px; border-radius: 12px; }
+.items .vitals:is([aria-expanded="true"], :hover) { background: rgb(255 255 255 / 0.22); }
+.clock { font-variant-numeric: tabular-nums; }
+
+.tags { position: absolute; inset: 0 auto auto 0; font-size: 14px; line-height: 1.2; z-index: 1; pointer-events: none; }
+.tags span { position: absolute; white-space: nowrap; will-change: transform; }
+
+.copy { position: absolute; left: max(var(--gutter), calc((100% - 1296px) / 2)); bottom: clamp(36px, 8.4vh, 84px); width: min(44vw, 760px); z-index: 1; }
+.copy h1 { font: 400 clamp(40px, min(4.7vw, 9vh), 84px)/1.02 var(--display); letter-spacing: -0.022em; }
+.copy h1 span { display: block; }
+.copy p { font-size: clamp(18px, 1.5vw, 22px); line-height: 1.42; max-width: 28em; margin-top: clamp(16px, 2.6vh, 26px); text-wrap: pretty; }
+.actions { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; margin-top: clamp(20px, 3.4vh, 32px); font-size: 17px; }
+.install { background: var(--ink); color: #fff; text-decoration: none; font-size: 19px; font-weight: 500; padding: 14px 24px; border-radius: 9px; }
+.install:hover { background: #22303e; }
+.install:active { translate: 0 1px; }
+
+/* The app's menu, larger than life where there is room. It bends with the bar: the sheet is its
+   curved outline, drawn each frame, and the page is what is written on it. */
+.panel { position: absolute; z-index: 2; top: 36px; right: 24px; width: 340px; scale: var(--menu); transform-origin: top right; font: 400 13px/1.3 var(--system); }
+.sheet { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; filter: drop-shadow(0 16px 24px rgb(5 14 22 / 0.4)); }
+.sheet path { fill: #28282b; stroke: rgb(255 255 255 / 0.2); stroke-width: 0.8; }
+.page { position: relative; transform-origin: 0 0; }
+.page > div { background: none; box-shadow: none; }
+.page > p { margin-top: 10px; text-align: center; font: 400 13px/1.3 var(--text); }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.after { position: absolute; z-index: 2; left: var(--x); translate: -50% 0; top: 27%; opacity: 0; transition: opacity 0.12s; }
+.after[data-shown="true"] { opacity: 1; transition: opacity 0.35s 0.75s; }
+
+@media (min-width: 1100px) and (min-height: 780px) { .hero { --menu: 1.14; } }
+@media (min-width: 1280px) and (min-height: 840px) { .hero { --menu: 1.22; } }
+@media (min-width: 1500px) and (min-height: 960px) { .hero { --menu: 1.36; } }
+
+@media (max-width: 899px) {
+  .hero { height: auto; min-height: min(100svh, 800px); max-height: none; padding: calc(176px + min(21vw, 140px) * 1.95) var(--gutter) 40px; }
+  .panel { right: 8px; width: min(340px, 100% - 16px); }
+  .page > p { margin-top: 6px; padding: 9px 10px; border-radius: 10px; background: #fff; box-shadow: 0 6px 18px rgb(5 14 22 / 0.24); }
+  .copy { position: relative; inset: auto; width: auto; max-width: 620px; }
+  .copy h1 { font-size: clamp(31px, 9.6vw, 74px); }
+  .wideOnly, .clock { display: none; }
+  .items { padding: 0 8px; }
+  .after { top: 128px; }
+  .tags span { width: min-content; white-space: normal; text-align: center; }
+}
+@media (max-width: 350px) { .items nav a:last-child { display: none; } }
+@media (pointer: coarse) { .items .vitals { position: relative; } .items .vitals::after { content: ""; position: absolute; inset: -4px -4px -12px; } }
+@media (prefers-reduced-motion: reduce) { .after[data-shown="true"] { transition: none; } }

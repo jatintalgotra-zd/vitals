@@ -1,0 +1,16 @@
+/* Every length is a multiple of --u, one point of the real menu bar. */
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 10);
+  height: calc(var(--u) * 22);
+  padding: 0 calc(var(--u) * 2);
+  font: 500 calc(var(--u) * 12.5) / 1 var(--system);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+  color: inherit;
+}
+.metric { display: inline-flex; align-items: center; gap: calc(var(--u) * 3); }
+.value { text-align: left; }
+.graph { width: calc(var(--u) * 34); height: calc(var(--u) * 13); display: block; overflow: visible; flex: none; }

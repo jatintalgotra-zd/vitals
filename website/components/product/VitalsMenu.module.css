@@ -1,0 +1,156 @@
+/* Points of the real menu: 340 wide, custom content inset 16 left and 18 right, native rows
+   24 high. Colours are the dark system label colours. */
+.menu, .sub {
+  --label: rgb(255 255 255 / 0.88);
+  --dim: rgb(255 255 255 / 0.56);
+  --faint: rgb(255 255 255 / 0.27);
+  --accent: #0a7aff;
+  --red: #ff453a;
+  --orange: #ff9f0a;
+  --panel: #28282b;
+  --on: 255 255 255;       /* hairlines and fills, at low strength */
+  background: var(--panel);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.7), inset 0 0 0 0.75px rgb(255 255 255 / 0.17), 0 18px 44px rgb(5 14 22 / 0.42);
+}
+.menu {
+  position: relative;
+  width: min(340px, 100%);
+  padding: 5px 0;
+  border-radius: 13px;
+  color: var(--label);
+  font: 400 13px/1.25 var(--system);
+  text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.menu button { appearance: none; border: 0; background: none; margin: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: default; }
+.menu button:focus-visible { outline: 2px solid var(--label); outline-offset: -2px; border-radius: 7px; }
+.dim { color: var(--dim); }
+
+/* A problem: only the colour and the weight of the text change, and they do it gently. */
+.reading, .status, .value { transition: color 0.5s; }
+.menu [data-alert] { font-weight: 500; color: var(--red); }
+.menu [data-alert="warning"] { color: var(--orange); }
+.menu :is(.row:hover, .row:focus-visible, .lit) [data-alert] { color: inherit; }
+.status { display: inline-flex; align-items: center; gap: 5px; }
+.status svg { width: 12px; height: 11px; }
+.dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.line { border: 0; height: 1px; margin: 5px 18px 5px 16px; background: rgb(var(--on) / 0.13); }
+
+/* The light appearance: the same labels and fills, from the light system colours. */
+.light, .light .sub {
+  --label: rgb(0 0 0 / 0.85);
+  --dim: rgb(0 0 0 / 0.52);
+  --faint: rgb(0 0 0 / 0.27);
+  --accent: #007aff;
+  --red: #ff3b30;
+  --orange: #ff9500;
+  --panel: #f0f0f2;
+  --on: 0 0 0;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.24), inset 0 0 0 0.75px rgb(255 255 255 / 0.6), 0 18px 44px rgb(5 14 22 / 0.26);
+}
+
+/* Native rows */
+.slot { position: relative; }
+.menu .row {
+  display: flex; align-items: center; gap: 8px;
+  width: calc(100% - 10px); height: 24px; margin: 0 5px; padding: 0 9px 0 11px;
+  border-radius: 7px; white-space: nowrap;
+}
+.arrow { margin-left: auto; color: var(--dim); }
+.app .arrow { margin-left: 0; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.value { margin-left: auto; font-variant-numeric: tabular-nums; }
+.menu .row:not(:disabled):focus-visible, .menu .lit { background: var(--accent); color: #fff; outline: none; }
+@media (hover: hover) { .menu .row:not(:disabled):hover { background: var(--accent); color: #fff; } }
+.lit .dim, .lit .arrow, .row:hover .dim, .row:hover .arrow, .row:focus-visible .dim, .row:focus-visible .arrow { color: inherit; }
+.menu .row:disabled { color: var(--faint); }
+
+/* Submenus sit beside their row. The menu is at the right edge, so they open to the left. */
+.sub {
+  position: absolute; z-index: 2; top: -5px; right: calc(100% - 3px);
+  width: max-content; padding: 5px 0; border-radius: 13px; color: var(--label);
+}
+.card { width: 250px; padding: 13px 16px; }
+.cardName, .facts { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cardName strong { font-weight: 600; }
+.facts { margin-top: 3px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.menu .forceQuit {
+  display: block; margin: 13px 0 0 auto; height: 28px; padding: 0 16px; border-radius: 14px;
+  background: var(--accent); color: #fff; font-weight: 500;
+}
+.menu .forceQuit:active { filter: brightness(0.86); }
+.menu .forceQuit:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 14px; }
+.details { min-width: 246px; }
+.fact { display: flex; justify-content: space-between; gap: 24px; height: 24px; align-items: center; padding: 0 16px; white-space: pre; font-variant-numeric: tabular-nums; }
+.settings { width: 232px; top: auto; bottom: -5px; }
+.sectionHeader { height: 24px; padding: 5px 16px 0; font-size: 11px; font-weight: 600; color: var(--dim); }
+.menu .choice { gap: 0; padding-left: 7px; }
+.tick { width: 17px; flex: none; }
+
+/* Tabs */
+.tabs { padding: 3px 0 2px; text-align: center; }
+.capsule { display: inline-flex; padding: 2px; border-radius: 99px; background: rgb(var(--on) / 0.09); }
+.menu .capsule button { height: 23px; padding: 0 16px; border-radius: 99px; font-size: 12.5px; font-weight: 500; color: var(--dim); }
+.menu .capsule button[aria-pressed="true"] { background: rgb(var(--on) / 0.2); color: var(--label); }
+.menu .capsule button:focus-visible { border-radius: 99px; }
+.menu .small button { height: 16px; min-width: 60px; padding: 0 8px; font-size: 11px; text-align: center; }
+.title { display: flex; align-items: center; gap: 6px; height: 24px; margin-top: 6px; padding: 0 15px 0 16px; color: var(--dim); }
+.title strong { margin-right: auto; font-weight: 700; color: var(--label); }
+.menu .rescan { display: grid; place-items: center; width: 22px; height: 22px; }
+
+/* System */
+.summary { padding: 4px 18px 0 16px; }
+.reading { display: flex; align-items: center; gap: 8px; height: 24px; }
+.symbol { display: grid; place-items: center; width: 18px; flex: none; }
+.trend { display: block; width: 100%; height: 38px; margin-top: 4px; }
+.trendText { display: flex; justify-content: space-between; margin: 3px 0 6px; font-size: 11px; line-height: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.appsHeader { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 18px 0 16px; font-size: 11px; font-weight: 600; color: var(--dim); }
+
+/* Local Servers */
+.servers strong { font-weight: 600; }
+.group { position: relative; margin: 0 5px; border-radius: 8px; }
+.menu .groupToggle { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding: 0 10px 0 8px; white-space: nowrap; }
+.chevron { display: grid; place-items: center; width: 10px; flex: none; color: var(--dim); }
+.group .symbol { color: var(--dim); }
+.path { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.count { margin-left: auto; font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.menu .killAll { position: absolute; right: 10px; top: 0; height: 30px; font-size: 11.5px; font-weight: 600; color: var(--red); opacity: 0; }
+.group:hover, .server:hover, .server:focus-within { background: rgb(var(--on) / 0.08); }
+.groupOpen:hover .killAll, .menu .killAll:focus-visible { opacity: 1; }
+.groupOpen:hover .count, .groupOpen:has(.killAll:focus-visible) .count { opacity: 0; }
+.server { display: flex; align-items: center; gap: 8px; height: 28px; margin: 0 5px; padding: 0 8px 0 38px; border-radius: 8px; }
+.ports { display: flex; gap: 4px; }
+.ports span { padding: 1.5px 5px; border-radius: 5px; background: rgb(var(--on) / 0.07); font: 500 11px/1.25 ui-monospace, "SF Mono", Menlo, monospace; color: var(--dim); }
+.menu .killSlot { display: flex; justify-content: flex-end; align-items: center; width: 40px; height: 28px; flex: none; }
+.cross { color: var(--faint); padding-right: 4px; }
+.kill { display: none; padding: 2px 9px; border-radius: 99px; background: var(--red); color: #fff; font-size: 11px; line-height: 14px; font-weight: 600; }
+.server:hover .cross, .server:focus-within .cross, .killSlot[data-pointed] .cross { display: none; }
+.server:hover .kill, .server:focus-within .kill, .killSlot[data-pointed] .kill { display: block; }
+.stopping { opacity: 0.45; pointer-events: none; }
+.spinner { width: 11px; height: 11px; margin-right: 4px; border-radius: 50%; border: 1.5px solid rgb(255 255 255 / 0.3); border-top-color: #fff; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { rotate: 1turn; } }
+.empty { display: grid; justify-items: center; padding: 18px 0; text-align: center; }
+.empty svg { color: var(--faint); margin-bottom: 8px; }
+
+/* Touch screens have no pointer to rest on a row, so the buttons are always there. */
+@media (hover: none) {
+  .cross { display: none; }
+  .kill { display: block; }
+  .menu .killAll { opacity: 1; }
+  .groupOpen .count { opacity: 0; }
+}
+
+/* No room beside the menu: submenus open under their row, over the rows below. */
+@container mac (max-width: 640px) {
+  .sub { right: 9px; top: 100%; }
+  .settings { top: auto; bottom: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .reading, .status, .value { transition: none; } }
+
+/* Larger touch areas that do not change how the menu looks. */
+@media (pointer: coarse) {
+  .menu .capsule button, .menu .rescan { position: relative; }
+  .menu .capsule button::after, .menu .rescan::after { content: ""; position: absolute; inset: -8px 0; }
+  .menu .rescan::after { inset: -8px; }
+}

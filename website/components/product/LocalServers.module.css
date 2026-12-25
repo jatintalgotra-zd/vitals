@@ -1,0 +1,47 @@
+.demo { --copy-top: clamp(330px, 57svh, 640px); --copy-width: min(60vw, 1000px); }
+.demo > section { background: var(--wall-deep); }
+
+/* In front of the words, so a falling weight passes over them. */
+.canvas, .signs { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.canvas { z-index: 2; }
+/* The space beside the open menu, read by the script. */
+.signs { z-index: 2; padding: 0 calc(340px * var(--menu) + 44px) 0 var(--gutter); }
+
+/* A project's name, on the rope above its hanger. */
+.sign { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.sign b, .sign small { position: absolute; left: 0; translate: -50% 0; white-space: nowrap; }
+.sign b { bottom: 16px; padding: 5px 12px 6px; border-radius: 6px; background: #fff; font: 650 16px/1.15 var(--text); box-shadow: 0 6px 14px rgb(5 14 22 / 0.2); }
+.sign:has(small) b { padding-bottom: 21px; min-width: 146px; text-align: center; }
+.sign small { bottom: 21px; font: 400 14px/1.15 var(--text); }
+
+/* What is left when a server stops: a free port, on a tag the size of the weight that hung there. */
+.free { position: absolute; left: 0; top: 0; width: 0; }
+.free > span { position: absolute; left: 0; top: 0; translate: -50% 0; width: calc(var(--r) * 1.62); padding: calc(var(--r) * 0.98) 0 calc(var(--r) * 0.2); text-align: center; font: 400 max(13px, calc(var(--r) * 0.34))/1.15 var(--text); transform-origin: 50% 0; filter: drop-shadow(0 8px 10px rgb(5 14 22 / 0.22)); }
+.free > span::before { content: ""; position: absolute; z-index: -1; inset: calc(var(--r) * 0.62) 0 0; background: #fff; clip-path: polygon(16% 0, 84% 0, 100% 20%, 100% 100%, 0 100%, 0 20%); }
+.free i { position: absolute; left: calc(50% - 1px); top: 0; width: 2px; height: calc(var(--r) * 0.8); background: #131a20; }
+.free b { display: block; font: 400 calc(var(--r) * 0.38)/1.15 var(--display); letter-spacing: -0.01em; }
+
+/* Without WebGL. */
+.shape { position: absolute; left: 0; top: 0; width: 0; transform-origin: 0 0; }
+.shape[hidden] { display: none; }
+.shape i { position: absolute; left: -1px; width: 2px; height: calc(var(--line) + var(--r) * 0.5); background: #131a20; }
+.shape span { position: absolute; top: calc(var(--line) + var(--r) * 0.5); left: calc(var(--r) * -1); width: calc(var(--r) * 2); height: calc(var(--r) * 1.42); display: grid; place-content: center; text-align: center; color: #fff; background: var(--iron); clip-path: polygon(13% 0, 87% 0, 100% 100%, 0 100%); font: 400 calc(var(--r) * 0.26)/1.2 var(--display); }
+.shape b { display: block; font-size: 1.5em; font-weight: 400; }
+.shape[data-hot] span { background: var(--hot); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .free > span { animation: tie 1.9s 0.15s ease-out backwards; }
+  @keyframes tie { 0% { opacity: 0; transform: translateY(-20px) rotate(16deg); } 12% { opacity: 1; } 22% { transform: rotate(-11deg); } 42% { transform: rotate(7deg); } 62% { transform: rotate(-4deg); } 82% { transform: rotate(1.5deg); } 100% { transform: none; } }
+}
+
+@media (max-width: 900px) {
+  .demo { --copy-top: min(54svh, 560px); --copy-width: auto; }
+  .demo > section { max-height: 900px; }
+  .signs { padding-inline: var(--gutter); }
+}
+@media (max-width: 640px) {
+  .demo { --copy-top: 430px; }
+  .sign b { font-size: 14px; padding: 4px 9px 5px; }
+  .sign:has(small) b { min-width: 124px; padding-bottom: 18px; }
+  .sign small { font-size: 12.5px; bottom: 20px; }
+}

@@ -1,0 +1,51 @@
+/* One Mac screen, exactly as tall as the visitor's. */
+.room {
+  --menu: 1;
+  --bar: 36px;
+  position: relative; overflow: clip; isolation: isolate;
+  height: 100svh; min-height: 640px; max-height: 1200px;
+  color: var(--ink); container: mac / inline-size;
+}
+.bar {
+  position: absolute; z-index: 2; inset: 0 0 auto; height: var(--bar); padding: 0 18px 0 var(--gutter);
+  display: flex; align-items: center; background: #0b0f13; color: #fff; white-space: nowrap;
+  font: 400 14px/1.25 var(--system); --vitals-unit: 1.12px;
+}
+.appName { font-weight: 700; }
+.appMenus { display: flex; gap: 22px; margin-left: 22px; }
+.itemHolder { position: relative; margin-left: auto; }
+.item {
+  position: relative; display: block; appearance: none; border: 0; margin: 0; padding: 0 10px; height: 28px; border-radius: 14px;
+  background: transparent; color: #fff; cursor: pointer;
+}
+.item:hover { background: rgb(255 255 255 / 0.12); }
+.item[aria-expanded="true"] { background: rgb(255 255 255 / 0.24); }
+.item:focus-visible { outline: 2px solid #fff; outline-offset: 1px; border-radius: 14px; }
+.extras { display: flex; align-items: center; gap: 16px; margin-left: 14px; }
+.clock { margin-left: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.menuHolder {
+  position: absolute; z-index: 3; top: calc(var(--bar) + 4px); right: 8px; width: min(340px, 100% - 16px);
+  scale: var(--menu); transform-origin: top right;
+}
+
+.copy { position: absolute; z-index: 1; left: var(--gutter); top: var(--copy-top); width: var(--copy-width, min(72vw, 1130px)); }
+.copy h2 { font: 400 clamp(29px, min(3.72vw, 7.2svh), 66px)/1.04 var(--display); letter-spacing: -0.02em; text-wrap: balance; }
+.say { display: grid; justify-items: start; gap: clamp(12px, 2svh, 18px); margin-top: clamp(12px, 2.2svh, 22px); }
+.say p { font-size: clamp(19px, min(1.75vw, 3.1svh), 26px); line-height: 1.32; max-width: 32em; text-wrap: pretty; }
+.note { position: absolute; z-index: 1; left: var(--gutter); right: var(--gutter); bottom: 16px; font-size: 14px; line-height: 1.4; }
+
+@media (min-width: 1280px) and (min-height: 780px) { .room { --menu: 1.2; } }
+@media (min-width: 1280px) and (min-height: 850px) { .room { --menu: 1.25; } }
+@media (min-width: 1400px) and (min-height: 960px) { .room { --menu: 1.4; } }
+@media (max-width: 1000px) { .appMenus { display: none; } }
+@media (max-width: 640px) {
+  .room { min-height: 700px; }
+  .bar { padding-right: 14px; font-size: 13px; --vitals-unit: 1px; }
+  .extras, .day { display: none; }
+  .clock { margin-left: 8px; }
+  .note { font-size: 13px; bottom: 10px; }
+  .copy { width: auto; right: var(--gutter); }
+}
+@media (pointer: coarse) { .item::after { content: ""; position: absolute; inset: -8px -4px -10px; } }

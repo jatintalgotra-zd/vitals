@@ -1,0 +1,22 @@
+.guide { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.ring { position: absolute; border-radius: 10px; box-shadow: 0 0 0 2px #fff; }
+.pointer { position: absolute; left: 0; top: 0; filter: drop-shadow(0 3px 5px rgb(5 14 22 / 0.4)); transition: opacity 0.2s; }
+.pointer[data-near] { opacity: 0; }
+.press, .pull { display: block; transform-origin: 0 0; }
+.guide svg { display: block; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pointer { transition: transform 0.7s cubic-bezier(0.3, 0, 0.15, 1), opacity 0.2s; }
+  .press { animation: press 1.7s 0.7s cubic-bezier(0.4, 0, 0.3, 1) infinite; }
+  /* In time with the cord it pulls, which follows the same keyframes. */
+  .pull { animation: tug 2.6s 0.7s infinite; }
+  .ring { animation: ring 1.7s 0.7s cubic-bezier(0.1, 0.6, 0.3, 1) infinite; }
+  @keyframes tug { 0%, 12%, 62%, 100% { translate: 0 0; } 34% { translate: 0 18px; animation-timing-function: cubic-bezier(0.3, 1.6, 0.5, 1); } }
+  @keyframes press { 0%, 55%, 100% { transform: translate(10px, 12px); } 22% { transform: none; } 30% { transform: scale(0.84); } 40% { transform: none; } }
+  @keyframes ring { 0%, 28% { box-shadow: 0 0 0 2px #fff; } 30% { box-shadow: 0 0 0 2px #fff, 0 0 0 2px rgb(255 255 255 / 0.7); } 75%, 100% { box-shadow: 0 0 0 2px #fff, 0 0 0 16px rgb(255 255 255 / 0); } }
+}
+/* On a touch screen the pointer is a fingertip. */
+@media (pointer: coarse) {
+  .guide svg { display: none; }
+  .press, .pull { width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgb(255 255 255 / 0.55); box-shadow: 0 0 0 2px #fff; transform-origin: center; }
+}

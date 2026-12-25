@@ -1,0 +1,73 @@
+/* One screen: the words, the menu bar, and the tags that hang from it. */
+.readings {
+  position: relative; overflow: clip; background: var(--wall); min-height: var(--screen);
+  display: grid; grid-template-rows: auto auto 1fr auto; padding: clamp(40px, 7.6svh, 100px) 0 16px;
+  --vitals-unit: min(5.1px, 0.335vw, 0.72svh);
+}
+.head, .slots, .cords, .note { width: 100%; max-width: calc(1296px + 2 * var(--gutter)); margin-inline: auto; padding-inline: var(--gutter); }
+.head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 24em); gap: 20px clamp(32px, 6vw, 96px); align-items: end; margin-bottom: clamp(26px, 5.4svh, 64px); }
+.head h2 { font: 400 clamp(30px, min(4.1vw, 7.4svh), 58px)/1.05 var(--display); letter-spacing: -0.02em; max-width: 13em; text-wrap: balance; }
+.side p { font-size: clamp(18px, min(1.55vw, 2.8svh), 23px); line-height: 1.42; min-height: 2.84em; display: flex; align-items: end; text-wrap: pretty; }
+/* The same item as it really is, once there is something in it. */
+.real { display: flex; align-items: center; gap: 12px; height: 26px; margin-top: 12px; font-size: 15px; opacity: 0; transition: opacity 0.3s; }
+.real[data-on] { opacity: 1; }
+.pill { display: flex; padding: 1px 8px; border-radius: 13px; background: #0b0f13; color: #fff; }
+
+.band { position: relative; z-index: 2; background: #0b0f13; color: #fff; }
+.slots { position: relative; height: calc(var(--vitals-unit) * 47); --gap: clamp(10px, 1.6vw, 24px); --one: calc((100% - 2 * var(--gutter) - 2 * var(--gap)) / 3); }
+.slot, .reading { position: absolute; top: calc(var(--vitals-unit) * 5); bottom: calc(var(--vitals-unit) * 5); width: var(--one); left: calc(var(--gutter) + var(--i) * (var(--one) + var(--gap))); }
+.slot { border-radius: calc(var(--vitals-unit) * 4); border: 2px dashed rgb(255 255 255 / 0.26); transition: opacity 0.3s; }
+.slot[data-full] { opacity: 0; }
+.reading { display: grid; place-items: center; transition: left 0.45s cubic-bezier(0.3, 0, 0.1, 1); }
+.reading > span { position: relative; display: block; }
+.ends { position: absolute; left: calc(var(--vitals-unit) * 19); width: calc(var(--vitals-unit) * 34); top: 100%; margin-top: calc(var(--vitals-unit) * -1); display: flex; justify-content: space-between; font-size: clamp(10px, calc(var(--vitals-unit) * 2.6), 14px); line-height: 1; color: rgb(255 255 255 / 0.72); white-space: nowrap; }
+
+/* Pull-cords. Each starts behind the bar, so pulling it draws more cord out. */
+.cords { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0 clamp(10px, 1.4vw, 20px); align-items: start; clip-path: inset(0 -20px -60px); }
+.cord { position: relative; z-index: 1; padding: 0; border: 0; background: none; text-align: center; cursor: pointer; --long: calc(clamp(40px, 9svh, 120px) + mod(var(--i), 2) * clamp(14px, 3.4svh, 34px)); transform: translateY(0); transition: transform 0.45s cubic-bezier(0.3, 1.4, 0.4, 1); filter: drop-shadow(0 12px 14px rgb(5 14 22 / 0.18)); }
+.cord:focus-visible { outline: none; }
+.cord i { position: relative; z-index: 1; display: block; width: 2px; height: calc(var(--long) + 60px); margin: -60px auto 0; background: #131a20; }
+.tag {
+  display: grid; justify-items: center; align-content: start; gap: clamp(5px, 1svh, 9px); min-height: clamp(148px, 21svh, 200px); margin-top: -18px; padding: 38px 12px 18px; --hole: var(--wall);
+  background: radial-gradient(circle at 50% 17px, var(--hole) 5px, #0000 5.5px), var(--paper, #fff); color: var(--ink);
+  clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%, 0 18px); transition: color 0.2s;
+}
+.tag b { font-weight: 650; font-size: 20px; line-height: 1.2; }
+.tag > span { font-size: 17px; line-height: 1.32; text-wrap: balance; }
+.cord[aria-checked="true"] { transform: translateY(calc(var(--long) * -0.42)); --paper: var(--ink); }
+.cord[aria-checked="true"] .tag { color: #fff; }
+.cord:focus-visible .tag { box-shadow: inset 0 0 0 4px #0a7aff; }
+@media (hover: hover) { .cord[aria-checked="false"]:hover { transform: translateY(8px); } }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.note { padding-top: 14px; font-size: 14px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .reading > span { animation: light 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.15) backwards; }
+  /* The guide's pointer has hold of it. */
+  .cord[data-pointed] > * { animation: tug 2.6s 0.7s infinite; }
+  @keyframes tug { 0%, 12%, 62%, 100% { translate: 0 0; } 34% { translate: 0 18px; animation-timing-function: cubic-bezier(0.3, 1.6, 0.5, 1); } }
+  @keyframes light { from { opacity: 0; transform: translateY(70%) scale(0.8); } }
+}
+@media (prefers-reduced-motion: reduce) { .cord, .reading, .slot, .real { transition: none; } }
+
+@media (max-width: 899px) {
+  .readings { padding-top: 60px; --vitals-unit: min(0.36vw, 3.4px); }
+  .head { grid-template-columns: minmax(0, 1fr); }
+  .side p { min-height: 0; }
+  .tag { padding-inline: 6px; }
+  .tag b { font-size: 16px; }
+  .tag > span { font-size: 14px; }
+}
+/* Two rows of three. The cords of the second row pass behind the first. */
+@media (max-width: 700px) {
+  .side p { min-height: 2.84em; align-items: start; }
+  .slots { height: 78px; }
+  .slot, .reading { top: 13px; bottom: 13px; }
+  .ends { display: none; }
+  .slots { --gap: 8px; }
+  .cords { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; }
+  .cord { --long: 40px; z-index: 2; }
+  .cord:nth-child(n + 4) { z-index: 1; margin-top: -20px; --long: 48px; }
+  .cord:nth-child(n + 4) i { height: 270px; margin-top: -222px; }
+  .tag { min-height: 142px; }
+}

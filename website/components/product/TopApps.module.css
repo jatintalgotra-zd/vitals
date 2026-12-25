@@ -1,0 +1,47 @@
+.section { --zoom: 1.75; --tag: clamp(150px, 13.4vw, 200px); background: var(--wall-light); padding: clamp(52px, min(7vw, 9svh), 110px) var(--gutter); overflow: clip; min-height: var(--screen); display: grid; align-items: center; }
+.inner { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: calc(var(--tag) + 44px); max-width: 1296px; margin-inline: auto; }
+.words { flex: 0 1 540px; min-width: 0; }   /* the gap is where the tag hangs */
+.words h2 { font: 400 clamp(30px, min(4.1vw, 7.4svh), 58px)/1.05 var(--display); letter-spacing: -0.02em; text-wrap: balance; }
+.words p { margin-top: clamp(14px, 2.6svh, 26px); max-width: 27em; font-size: clamp(17px, min(1.4vw, 2.5svh), 20px); line-height: 1.42; text-wrap: pretty; }
+.words button { margin-top: clamp(6px, 1.4svh, 14px); }
+
+/* The app's own menu, enlarged. 340 points wide and 307 high, with the first row 135 down. */
+.close { flex: none; position: relative; width: calc(340px * var(--zoom)); height: calc(var(--high) * var(--zoom)); --high: 307px; }
+.scaled { width: 340px; transform: scale(var(--zoom)); transform-origin: 0 0; }
+.scaled :global(button) { pointer-events: none; }
+
+/* A strap round the first row, once the culprit is there. The tag hangs from its loose end. */
+.ring { position: absolute; left: -44px; right: calc(5px * var(--zoom)); top: calc(135px * var(--zoom)); height: calc(24px * var(--zoom)); border-radius: calc(7px * var(--zoom)); box-shadow: 0 0 0 3px var(--hot); }
+.hang { position: absolute; right: calc(100% + 6px); top: calc(159px * var(--zoom) + 2px); transform-origin: calc(100% - 20px) 0; filter: drop-shadow(0 12px 14px rgb(5 14 22 / 0.28)); }
+.hang i { position: absolute; z-index: 1; right: 19px; top: 0; width: 2px; height: 42px; background: #131a20; }
+.tag {
+  display: block; width: var(--tag); margin-top: 26px; padding: 34px 18px 18px;
+  background: radial-gradient(circle at calc(100% - 20px) 17px, var(--wall-light) 5px, #0000 5.5px), var(--hot); color: #fff;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  font-weight: 600; font-size: clamp(18px, 1.45vw, 22px); line-height: 1.22; text-wrap: balance;
+}
+.ring, .hang { opacity: 0; }
+.close[data-top] .ring, .close[data-top] .hang { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .close[data-top] .ring { transition: opacity 0.2s 0.3s; }
+  .close[data-top] .hang { transition: opacity 0.1s 0.4s; animation: swing 1.6s 0.4s ease-out backwards; }
+  @keyframes swing { 0% { transform: rotate(-38deg); } 28% { transform: rotate(13deg); } 52% { transform: rotate(-7deg); } 76% { transform: rotate(3deg); } 100% { transform: none; } }
+}
+
+@media (min-height: 930px) and (min-width: 1500px) { .section { --zoom: 1.85; } }
+@media (max-height: 830px) { .section { --zoom: 1.55; } }
+@media (max-height: 740px), (max-width: 1360px) { .section { --zoom: 1.34; } }
+@media (max-width: 1160px) { .section { --zoom: 1.12; } }
+/* No room beside the panel: the tag hangs down past its rows and out below it. */
+@media (max-width: 960px) {
+  .section { --zoom: 1.5; }
+  .inner { display: grid; justify-items: center; gap: 36px; }
+  .words { justify-self: start; }
+  .ring { left: calc(5px * var(--zoom)); }
+  .close { margin-bottom: 128px; }
+  .hang { right: 26%; transform-origin: 50% 0; }
+  .hang i { right: calc(50% - 1px); height: calc((var(--high) - 159px) * var(--zoom) + 34px); background: var(--hot); }
+  .tag { width: 208px; margin-top: calc((var(--high) - 159px) * var(--zoom) + 18px); padding: 32px 14px 14px; text-align: center; clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%, 0 16px); background: radial-gradient(circle at 50% 17px, var(--wall-light) 5px, #0000 5.5px), var(--hot); }
+}
+@media (max-width: 420px) { .section { --zoom: 1.02; } }
+@media (max-width: 380px) { .section { --zoom: 0.82; } }

@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+design
+tools
+*.md
+*.tsbuildinfo
+Dockerfile
+.dockerignore
+.gitignore

@@ -1,0 +1,2 @@
+.replay { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: 500 17px/1 var(--text); cursor: pointer; }
+.replay:hover { text-decoration: underline; text-underline-offset: 0.25em; }

@@ -1,0 +1,63 @@
+/* Spacing follows the window's height as well as its width, so each section fits one screen. */
+.section { position: relative; padding: clamp(64px, min(10vw, 12svh), 148px) var(--gutter); }
+.section > * { max-width: 1296px; margin-inline: auto; }
+.lit { background: var(--wall-light); }
+
+.section h2 { font: 400 clamp(30px, min(4.1vw, 7.4svh), 58px)/1.05 var(--display); letter-spacing: -0.02em; max-width: 17em; text-wrap: balance; }
+.section p { max-width: 34em; text-wrap: pretty; }
+.prose p { margin-top: 20px; }
+.prose h2 { font-size: clamp(29px, min(3.3vw, 6svh), 46px); }
+.prose code { font: 0.86em Menlo, ui-monospace, monospace; }
+
+.rope { display: block; flex: none; width: 2px; background: #131a20; margin-inline: auto; }
+
+/* The lightest thing on the wall. Both weights are to scale: --giant is the stuck build,
+   and the small one has 1.1/612 of its face. */
+.cost { --giant: min(35vw, 58svh, 640px); overflow: clip; min-height: max(var(--screen), calc(var(--giant) + 130px)); display: grid; align-items: end; }
+.cost .prose { width: 100%; }
+.cost .prose > * { max-width: min(30em, 42%); }
+.cost .prose h2 { max-width: min(12em, 46%); font-size: clamp(30px, min(4.1vw, 7.4svh), 58px); }
+.cost figure { position: absolute; inset: 0; max-width: none; pointer-events: none; }
+.speck, .giant { position: absolute; top: 0; display: flex; flex-direction: column; align-items: center; }
+.speck { left: 53%; translate: -50% 0; font-size: 16px; white-space: nowrap; }
+.speck .rope { width: 1px; height: calc(var(--giant) * 0.42); }
+.speck img { width: calc(var(--giant) * 0.0437); translate: 0 -11.5%; }
+.giant { right: max(var(--gutter), calc((100% - 1296px) / 2)); }
+.giant .rope { width: 3px; height: clamp(40px, 11svh, 130px); }
+.giant img { width: var(--giant); translate: 0 -11.5%; }
+
+.install { padding-bottom: 0; overflow: clip; min-height: var(--screen); display: flex; flex-direction: column; justify-content: space-between; }
+.install > * { width: 100%; }
+.steps { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(32px, 5vw, 80px); align-items: end; }
+.steps p { margin-top: 18px; }
+.command { display: flex; align-items: flex-start; background: var(--iron); color: #eef3f7; border-radius: 12px; margin-top: clamp(24px, 3.6svh, 40px); }
+.command pre { flex: 1; min-width: 0; overflow-x: auto; padding: 24px 8px 24px 26px; font: 400 clamp(14px, 1.08vw, 16px)/1.75 Menlo, ui-monospace, monospace; border-radius: 12px; }
+.command button { flex: none; margin: 16px 16px 16px 8px; min-width: 88px; height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #fff; color: var(--ink); font-size: 16px; font-weight: 500; cursor: pointer; }
+.command button:hover { background: var(--wall-light); }
+.command code { font: inherit; }
+.command :focus-visible { outline-color: #fff; outline-offset: -5px; }
+.command button:focus-visible { outline-color: var(--ink); }
+
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(20px, 3.4svh, 36px) clamp(24px, 3vw, 44px); font-size: 17px; line-height: 1.45; }
+.facts code { font: 0.86em Menlo, ui-monospace, monospace; overflow-wrap: anywhere; }
+.facts dt { font-weight: 650; margin-bottom: 4px; }
+
+/* The footer stands on the same floor as the weights. */
+.ground { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; }
+.floor { order: 1; display: block; flex: none; width: min(74%, 116svh); height: auto; }
+.footer { display: grid; gap: 6px; padding-bottom: 36px; font-size: 16px; }
+
+@media (max-width: 899px) {
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .cost { --giant: min(48vw, 300px); min-height: 0; padding-top: calc(var(--giant) + 80px); }
+  .cost .prose > *, .cost .prose h2 { max-width: 34em; }
+  .speck { left: 30%; }
+}
+@media (max-width: 599px) {
+  .facts { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .command { flex-direction: column; align-items: stretch; }
+  .command pre { padding: 20px 20px 4px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .command button { margin: 12px 16px 16px; }
+  .ground { display: block; }
+  .floor { width: 128%; margin-left: -20%; }
+}
